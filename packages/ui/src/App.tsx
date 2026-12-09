@@ -174,28 +174,31 @@ const LazyImg: React.FC<{
   fetchThumb: (filePath: string, maxSize: number) => Promise<string | null>;
 }> = ({ filePath, kind, enabled, maxSize = 140, fetchThumb }) => {
   const [src, setSrc] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!enabled || done) return;
+    setSrc(null);
+    if (!enabled) return;
     const el = ref.current;
     if (!el) return;
+    let alive = true;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           obs.disconnect();
-          setDone(true);
           fetchThumb(filePath, maxSize).then((u) => {
-            if (u) setSrc(u);
+            if (alive && u) setSrc(u);
           });
         }
       },
       { rootMargin: '100px' },
     );
     obs.observe(el);
-    return () => obs.disconnect();
-  }, [filePath, enabled, done, maxSize, fetchThumb]);
+    return () => {
+      alive = false;
+      obs.disconnect();
+    };
+  }, [filePath, enabled, maxSize, fetchThumb]);
 
   return (
     <div ref={ref} style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -265,7 +268,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const app = new McpApp({ name: 'TidyPlace', version: '0.1.0' }, {});
+    const app = new McpApp({ name: 'TidyPlace', version: '0.2.2' }, {});
     appRef.current = app;
 
     app.ontoolinput = () => setLoading(true);
@@ -391,7 +394,8 @@ export const App: React.FC = () => {
         });
         if (res.plan) {
           setPlan(res.plan as TidyPlan);
-          setActiveGroupKey(`dir::${nextDir.trim()}`);
+          const sanitized = typeof res.sanitizedSubdir === 'string' ? res.sanitizedSubdir : nextDir.trim();
+          setActiveGroupKey(sanitized ? `dir::${sanitized}` : '__root__');
         }
       } catch (err) {
         setBanner({ tone: 'error', text: err instanceof Error ? err.message : '重命名目录失败' });
@@ -1049,19 +1053,19 @@ export const App: React.FC = () => {
                       </button>
                     </div>
 
-                    {activeGroup.kind !== 'keep' && !isApplied && (
-                      <button
-                        className="ghost-btn"
-                        onClick={() =>
-                          handleBulkToggle(
-                            activeGroup.items.map((i) => i.itemId),
-                            activeGroup.enabledCount < activeGroup.items.length,
-                          )
-                        }
-                      >
-                        {activeGroup.enabledCount < activeGroup.items.length ? '全选本组' : '取消本组'}
-                      </button>
-                    )}
+                    {activeGroup.kind !== 'keep' && !isApplied && (() => {
+                      const actionableIds = activeGroup.items.filter((i) => i.action !== 'keep').map((i) => i.itemId);
+                      if (actionableIds.length === 0) return null;
+                      const shouldSelectAll = activeGroup.enabledCount < actionableIds.length;
+                      return (
+                        <button
+                          className="ghost-btn"
+                          onClick={() => handleBulkToggle(actionableIds, shouldSelectAll)}
+                        >
+                          {shouldSelectAll ? '全选本组' : '取消本组'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
 

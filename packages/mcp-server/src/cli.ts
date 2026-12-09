@@ -12,6 +12,7 @@ function extractGlobalFlags(argv: string[]) {
   let dataDir: string | undefined;
   let uiHtmlPath: string | undefined;
   let allowModelApply = false;
+  let enableAppTools = false;
   const positional: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -26,11 +27,13 @@ function extractGlobalFlags(argv: string[]) {
       uiHtmlPath = argv[++i];
     } else if (arg === '--allow-model-apply') {
       allowModelApply = true;
+    } else if (arg === '--ui-host') {
+      enableAppTools = true;
     } else {
       positional.push(arg);
     }
   }
-  return { dataDir, uiHtmlPath, allowModelApply, positional };
+  return { dataDir, uiHtmlPath, allowModelApply, enableAppTools, positional };
 }
 
 function resolvePackageRoot(): string {
@@ -88,13 +91,13 @@ async function runSetup(platform: string | undefined) {
     entryScript = fallbackLauncher;
   }
 
-  const agyLaunch = resolveMcpLaunchSpec(entryScript, ['--data-dir=${PLUGIN_DATA}']);
+  const agyLaunch = resolveMcpLaunchSpec(entryScript, ['--ui-host']);
   const stdLaunch = resolveMcpLaunchSpec(entryScript);
   const target = (platform ?? '').toLowerCase();
 
   // Warm up macOS Apple Vision native helper on setup so first scan is instant
   if (process.platform === 'darwin' && target) {
-    ensureMacHelperBuilt();
+    await ensureMacHelperBuilt();
   }
 
   if (target === 'agy' || target === 'antigravity') {
@@ -197,11 +200,11 @@ function printHelp() {
 const PLATFORM_ALIASES = new Set(['agy', 'antigravity', 'claude', 'claude-code', 'codex', 'pi', 'cursor']);
 
 async function runCli() {
-  const { dataDir, uiHtmlPath, allowModelApply, positional } = extractGlobalFlags(process.argv.slice(2));
+  const { dataDir, uiHtmlPath, allowModelApply, enableAppTools, positional } = extractGlobalFlags(process.argv.slice(2));
   const cmd = positional[0];
 
   if (!cmd || cmd === 'mcp') {
-    await startStdioServer({ dataDir, uiHtmlPath, allowModelApply });
+    await startStdioServer({ dataDir, uiHtmlPath, allowModelApply, enableAppTools });
     return;
   }
 

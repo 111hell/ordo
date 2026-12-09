@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { assertSafeTargetDirBase, getDefaultAllowedDirs } from './guard.js';
+import { assertSafeTargetDirBase, expandUserPath, getDefaultAllowedDirs } from './guard.js';
 import type { ArchiveIndexEntry, PrivacyMode, RunRecord, ScanResult, TidyPlan, TidySettings } from './types.js';
 
 export class TidyStore {
@@ -96,9 +96,33 @@ export class TidyStore {
   }
 
   async removeAllowedDir(inputPath: string): Promise<TidySettings> {
-    const resolved = path.resolve(inputPath);
+    const expanded = expandUserPath(inputPath);
+    let targetReal = expanded;
+    try {
+      targetReal = await fs.realpath(expanded);
+    } catch {
+      // Directory may have been deleted; fall back to expanded path
+    }
+    const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    const targetCandidates = new Set([norm(expanded), norm(targetReal)]);
+
     const cur = await this.getSettings();
-    const filtered = cur.allowedDirs.filter((d) => path.resolve(d) !== resolved);
+    const filtered: string[] = [];
+    for (const d of cur.allowedDirs) {
+      const resolvedD = path.resolve(d);
+      let realD = resolvedD;
+      try {
+        realD = await fs.realpath(resolvedD);
+      } catch {
+        // ignore missing dir
+      }
+      if (!targetCandidates.has(norm(resolvedD)) && !targetCandidates.has(norm(realD))) {
+        filtered.push(d);
+      }
+    }
+    if (filtered.length === cur.allowedDirs.length) {
+      throw new Error(`白名单中未找到该目录: ${inputPath}`);
+    }
     if (filtered.length === 0) {
       throw new Error('至少保留一个已授权目录');
     }
@@ -137,7 +161,21 @@ export class TidyStore {
 
   async saveScan(scan: ScanResult): Promise<void> {
     const filePath = path.join(this.scansDir, `${this.dirKey(scan.targetDir)}.json`);
-    await this.atomicWriteJson(filePath, scan);
+    const prev = await this.readJsonSafe<ScanResult>(filePath);
+    const knownSensitive: Record<string, { level: 'high' | 'medium'; reasons: string[] }> = {
+      ...(prev?.knownSensitive ?? {}),
+    };
+    for (const item of scan.items) {
+      if (item.sensitive && item.sensitiveLevel) {
+        knownSensitive[item.relativePath] = {
+          level: item.sensitiveLevel,
+          reasons: item.sensitiveReasons ?? [],
+        };
+      } else {
+        delete knownSensitive[item.relativePath];
+      }
+    }
+    await this.atomicWriteJson(filePath, { ...scan, knownSensitive });
   }
 
   async getLatestScan(targetDir: string): Promise<ScanResult | null> {

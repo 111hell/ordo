@@ -1,6 +1,6 @@
 {
   "name": "tidyplace",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Local-first cross-platform AI file organizer for AGY, Pi, Codex, Claude Code, and Cursor with privacy guard, offline OCR, Bento preview UI, and 100% transactional undo.",
   "license": "MIT",
   "type": "module",

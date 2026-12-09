@@ -2,16 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  assertRealFileInsideDir,
+  assertSafeSourceRelPath,
+  assertSafeSubdirInDir,
   classifyFileKind,
   isPathInside,
+  isPlainTextReadable,
   sanitizeFileName,
   sanitizeSubdir,
   supportsThumbnail,
   validateTargetDir,
 } from './guard.js';
 import { moveToMacTrash } from './macHelper.js';
-import { inspectFileNameSensitivity } from './sensitivity.js';
+import { inspectFileNameSensitivity, sanitizeContentWithSensitivity } from './sensitivity.js';
 import type { TidyStore } from './store.js';
 import type {
   ArchiveIndexEntry,
@@ -31,10 +33,63 @@ function makeId(prefix: string): string {
 
 async function pathExists(p: string): Promise<boolean> {
   try {
-    await fs.access(p);
+    await fs.lstat(p);
     return true;
   } catch {
     return false;
+  }
+}
+
+async function isCaseOnlySameFile(desiredPath: string, sourcePath: string): Promise<boolean> {
+  const absDesired = path.resolve(desiredPath);
+  const absSource = path.resolve(sourcePath);
+  if (absDesired === absSource) return false;
+  if (
+    path.dirname(absDesired) !== path.dirname(absSource) ||
+    path.basename(absDesired).toLowerCase() !== path.basename(absSource).toLowerCase()
+  ) {
+    return false;
+  }
+  try {
+    const [stSrc, stDst] = await Promise.all([fs.lstat(absSource), fs.lstat(absDesired)]);
+    return stSrc.dev === stDst.dev && stSrc.ino === stDst.ino && (stSrc.ino !== 0 || process.platform === 'win32');
+  } catch {
+    return false;
+  }
+}
+
+async function renameSafely(sourcePath: string, desiredPath: string): Promise<string> {
+  if (await isCaseOnlySameFile(desiredPath, sourcePath)) {
+    const tmpPath = path.join(
+      path.dirname(sourcePath),
+      `.tidyplace_case_${crypto.randomBytes(4).toString('hex')}.tmp`,
+    );
+    await fs.rename(sourcePath, tmpPath);
+    try {
+      await fs.rename(tmpPath, desiredPath);
+    } catch (err) {
+      await fs.rename(tmpPath, sourcePath).catch(() => {});
+      throw err;
+    }
+    return desiredPath;
+  }
+  const finalDest = await resolveNonConflictingPath(desiredPath, sourcePath);
+  await fs.rename(sourcePath, finalDest);
+  return finalDest;
+}
+
+async function peekTextHead(filePath: string): Promise<string | undefined> {
+  try {
+    const handle = await fs.open(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(4096);
+      const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+      return buf.subarray(0, bytesRead).toString('utf8').replace(/\s+/g, ' ').trim() || undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
   }
 }
 
@@ -77,21 +132,23 @@ export async function createPlan(
 
   for (let i = 0; i < rawItems.length; i++) {
     const raw = rawItems[i];
-    const cleanRel = raw.sourceRelPath.replace(/^\/+/, '');
-    const sourceAbsPath = path.resolve(targetDir, cleanRel);
-    if (!isPathInside(targetDir, sourceAbsPath)) {
-      throw new Error(`源文件路径越界（必须在目标目录内）: ${raw.sourceRelPath}`);
-    }
+    const cleanRel = raw.sourceRelPath.trim().replace(/^\.\/+/, '');
     let realSourcePath: string;
     try {
-      realSourcePath = await assertRealFileInsideDir(targetDir, sourceAbsPath);
-    } catch {
+      realSourcePath = await assertSafeSourceRelPath(targetDir, cleanRel);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith('安全拦截') || msg.startsWith('源文件路径越界')) {
+        throw err;
+      }
       continue;
     }
+    const sourceAbsPath = realSourcePath;
     if (seenSources.has(realSourcePath)) continue;
     seenSources.add(realSourcePath);
 
     const scanned = scanByRel.get(cleanRel);
+    const knownSens = latestScan?.knownSensitive?.[cleanRel];
     let sizeBytes = scanned?.sizeBytes ?? 0;
     let mtimeIso = scanned?.mtimeIso ?? new Date().toISOString();
     let kind = scanned?.kind ?? classifyFileKind(path.extname(cleanRel));
@@ -108,9 +165,21 @@ export async function createPlan(
     }
 
     const originalName = path.basename(sourceAbsPath);
-    const nameSens = scanned?.sensitive
-      ? { sensitive: true, level: scanned.sensitiveLevel, reasons: scanned.sensitiveReasons ?? [] }
-      : inspectFileNameSensitivity(originalName);
+    let nameSens: { sensitive: boolean; level?: 'high' | 'medium'; reasons: string[] };
+    if (scanned?.sensitive) {
+      nameSens = { sensitive: true, level: scanned.sensitiveLevel, reasons: scanned.sensitiveReasons ?? [] };
+    } else if (knownSens) {
+      nameSens = { sensitive: true, level: knownSens.level, reasons: knownSens.reasons };
+    } else {
+      const byName = inspectFileNameSensitivity(originalName);
+      if (!byName.sensitive && raw.action === 'trash' && isPlainTextReadable(path.extname(originalName)) && sizeBytes > 0 && sizeBytes <= 512 * 1024) {
+        const head = await peekTextHead(sourceAbsPath);
+        const contentCheck = sanitizeContentWithSensitivity(originalName, head);
+        nameSens = { sensitive: contentCheck.sensitive, level: contentCheck.level, reasons: contentCheck.reasons };
+      } else {
+        nameSens = byName;
+      }
+    }
 
     // Hard safety guardrail: never auto-trash high-sensitivity credential files, and default unchecked
     let effectiveAction = raw.action;
@@ -125,6 +194,9 @@ export async function createPlan(
     }
 
     const targetSubdir = effectiveAction === 'move' ? sanitizeSubdir(raw.targetSubdir) : '';
+    if (effectiveAction === 'move' && targetSubdir) {
+      await assertSafeSubdirInDir(targetDir, targetSubdir);
+    }
     const targetName =
       effectiveAction === 'move' ? sanitizeFileName(raw.targetName, originalName) : originalName;
 
@@ -209,7 +281,11 @@ export async function updatePlanItem(
     }
   }
   if (typeof patch.targetSubdir === 'string') {
-    item.targetSubdir = sanitizeSubdir(patch.targetSubdir);
+    const cleanDir = sanitizeSubdir(patch.targetSubdir);
+    if (cleanDir) {
+      await assertSafeSubdirInDir(plan.targetDir, cleanDir);
+    }
+    item.targetSubdir = cleanDir;
   }
   if (typeof patch.targetName === 'string') {
     item.targetName = sanitizeFileName(patch.targetName, path.basename(item.sourceAbsPath));
@@ -239,77 +315,56 @@ export async function applyPlan(store: TidyStore, planId: string): Promise<RunRe
   const operations: RunOpRecord[] = [];
   const errors: RunErrorRecord[] = [];
 
+  const realTargetDir = await fs.realpath(targetDir);
   const activeItems = plan.items.filter((it) => it.enabled && it.action !== 'keep');
   const moveItems = activeItems.filter((it) => it.action === 'move');
   const trashItems = activeItems.filter((it) => it.action === 'trash');
 
-  // 1. Execute in-place moves/renames
-  for (const item of moveItems) {
-    try {
-      await assertRealFileInsideDir(targetDir, item.sourceAbsPath);
-    } catch (err) {
-      errors.push({
-        itemId: item.itemId,
-        sourceAbsPath: item.sourceAbsPath,
-        error: err instanceof Error ? err.message : '源文件校验失败',
-      });
-      continue;
-    }
+  let persisted = false;
+  const persistRun = async () => {
+    if (persisted) return null;
+    persisted = true;
+    const appliedAt = new Date().toISOString();
+    const run: RunRecord = {
+      runId,
+      planId: plan.planId,
+      targetDir: realTargetDir,
+      appliedAt,
+      status: 'applied',
+      createdDirs: Array.from(createdDirsSet),
+      operations,
+      errors,
+    };
 
-    const cleanSubdir = sanitizeSubdir(item.targetSubdir);
-    const cleanName = sanitizeFileName(item.targetName, path.basename(item.sourceAbsPath));
-    const destDir = cleanSubdir ? path.join(targetDir, cleanSubdir) : targetDir;
+    await store.saveRun(run);
 
-    if (destDir !== targetDir && !isPathInside(targetDir, destDir)) {
-      errors.push({ itemId: item.itemId, sourceAbsPath: item.sourceAbsPath, error: '目标子目录越界' });
-      continue;
-    }
+    plan.status = 'applied';
+    plan.appliedRunId = runId;
+    plan.updatedAt = appliedAt;
+    await store.savePlan(plan);
 
-    // Track newly created nested directories for clean rollback
-    if (destDir !== targetDir) {
-      const parts = cleanSubdir.split('/');
-      let cur = targetDir;
-      for (const part of parts) {
-        cur = path.join(cur, part);
-        if (!(await pathExists(cur))) {
-          await fs.mkdir(cur, { recursive: true });
-          createdDirsSet.add(cur);
-        }
-      }
-    }
+    const historyEntries: ArchiveIndexEntry[] = operations.map((op) => ({
+      runId,
+      targetDir: realTargetDir,
+      appliedAt,
+      action: op.action,
+      originalName: op.originalName,
+      fromAbsPath: op.fromAbsPath,
+      toAbsPath: op.toAbsPath,
+      snippet: op.snippet,
+      reason: op.reason,
+      undone: false,
+    }));
+    await store.appendHistory(historyEntries);
+    return run;
+  };
 
-    const desiredDest = path.join(destDir, cleanName);
-    if (path.resolve(desiredDest) === path.resolve(item.sourceAbsPath)) {
-      continue;
-    }
-
-    try {
-      const finalDest = await resolveNonConflictingPath(desiredDest, item.sourceAbsPath);
-      await fs.rename(item.sourceAbsPath, finalDest);
-      operations.push({
-        itemId: item.itemId,
-        action: 'move',
-        fromAbsPath: item.sourceAbsPath,
-        toAbsPath: finalDest,
-        originalName: path.basename(item.sourceAbsPath),
-        snippet: item.snippet,
-        reason: item.reason,
-      });
-    } catch (err) {
-      errors.push({
-        itemId: item.itemId,
-        sourceAbsPath: item.sourceAbsPath,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  // 2. Execute trash actions safely (macOS Trash first, fallback to _待清理/)
-  if (trashItems.length > 0) {
-    const existingTrashItems: PlanItem[] = [];
-    for (const item of trashItems) {
+  try {
+    // 1. Execute in-place moves/renames
+    for (const item of moveItems) {
+      let realSourcePath: string;
       try {
-        await assertRealFileInsideDir(targetDir, item.sourceAbsPath);
+        realSourcePath = await assertSafeSourceRelPath(realTargetDir, item.sourceRelPath);
       } catch (err) {
         errors.push({
           itemId: item.itemId,
@@ -318,44 +373,42 @@ export async function applyPlan(store: TidyStore, planId: string): Promise<RunRe
         });
         continue;
       }
-      existingTrashItems.push(item);
-    }
 
-    const trashPaths = existingTrashItems.map((it) => it.sourceAbsPath);
-    const nativeResults = await moveToMacTrash(trashPaths);
-    const nativeByOrig = new Map(nativeResults?.map((r) => [r.original, r]) ?? []);
+      const cleanSubdir = sanitizeSubdir(item.targetSubdir);
+      const cleanName = sanitizeFileName(item.targetName, path.basename(realSourcePath));
 
-    for (const item of existingTrashItems) {
-      const nativeRes = nativeByOrig.get(item.sourceAbsPath);
-      if (nativeRes && nativeRes.trashedPath && !nativeRes.error) {
-        operations.push({
-          itemId: item.itemId,
-          action: 'trash',
-          fromAbsPath: item.sourceAbsPath,
-          toAbsPath: nativeRes.trashedPath,
-          originalName: path.basename(item.sourceAbsPath),
-          snippet: item.snippet,
-          reason: item.reason,
-        });
-        continue;
-      }
-
-      // Fallback: move to <targetDir>/_待清理 (never delete permanently)
       try {
-        const quarantineDir = path.join(targetDir, '_待清理');
-        if (!(await pathExists(quarantineDir))) {
-          await fs.mkdir(quarantineDir, { recursive: true });
-          createdDirsSet.add(quarantineDir);
+        const destDir = await assertSafeSubdirInDir(realTargetDir, cleanSubdir);
+
+        // Track newly created nested directories for clean rollback
+        if (destDir !== realTargetDir) {
+          const parts = cleanSubdir.split('/').filter(Boolean);
+          let cur = realTargetDir;
+          for (const part of parts) {
+            cur = path.join(cur, part);
+            if (!(await pathExists(cur))) {
+              await fs.mkdir(cur);
+              createdDirsSet.add(cur);
+            }
+          }
+          const realDestDir = await fs.realpath(destDir);
+          if (realDestDir !== realTargetDir && !isPathInside(realTargetDir, realDestDir)) {
+            throw new Error(`安全拦截：目标目录真实路径越界 (${cleanSubdir})`);
+          }
         }
-        const desired = path.join(quarantineDir, path.basename(item.sourceAbsPath));
-        const finalDest = await resolveNonConflictingPath(desired, item.sourceAbsPath);
-        await fs.rename(item.sourceAbsPath, finalDest);
+
+        const desiredDest = path.join(destDir, cleanName);
+        if (path.resolve(desiredDest) === path.resolve(realSourcePath)) {
+          continue;
+        }
+
+        const finalDest = await renameSafely(realSourcePath, desiredDest);
         operations.push({
           itemId: item.itemId,
-          action: 'trash',
-          fromAbsPath: item.sourceAbsPath,
+          action: 'move',
+          fromAbsPath: realSourcePath,
           toAbsPath: finalDest,
-          originalName: path.basename(item.sourceAbsPath),
+          originalName: path.basename(realSourcePath),
           snippet: item.snippet,
           reason: item.reason,
         });
@@ -367,42 +420,80 @@ export async function applyPlan(store: TidyStore, planId: string): Promise<RunRe
         });
       }
     }
+
+    // 2. Execute trash actions safely (macOS Trash first, fallback to _待清理/)
+    if (trashItems.length > 0) {
+      const existingTrashItems: Array<{ item: PlanItem; realSourcePath: string }> = [];
+      for (const item of trashItems) {
+        try {
+          const realSourcePath = await assertSafeSourceRelPath(realTargetDir, item.sourceRelPath);
+          existingTrashItems.push({ item, realSourcePath });
+        } catch (err) {
+          errors.push({
+            itemId: item.itemId,
+            sourceAbsPath: item.sourceAbsPath,
+            error: err instanceof Error ? err.message : '源文件校验失败',
+          });
+        }
+      }
+
+      const trashPaths = existingTrashItems.map((entry) => entry.realSourcePath);
+      const nativeResults = await moveToMacTrash(trashPaths);
+      const nativeByOrig = new Map(nativeResults?.map((r) => [r.original, r]) ?? []);
+
+      for (const { item, realSourcePath } of existingTrashItems) {
+        const nativeRes = nativeByOrig.get(realSourcePath);
+        if (nativeRes && nativeRes.trashedPath && !nativeRes.error) {
+          operations.push({
+            itemId: item.itemId,
+            action: 'trash',
+            fromAbsPath: realSourcePath,
+            toAbsPath: nativeRes.trashedPath,
+            originalName: path.basename(realSourcePath),
+            snippet: item.snippet,
+            reason: item.reason,
+          });
+          continue;
+        }
+
+        // Fallback: move to <targetDir>/_待清理 (never delete permanently)
+        try {
+          const quarantineDir = await assertSafeSubdirInDir(realTargetDir, '_待清理');
+          if (!(await pathExists(quarantineDir))) {
+            await fs.mkdir(quarantineDir);
+            createdDirsSet.add(quarantineDir);
+          }
+          const realQuarantine = await fs.realpath(quarantineDir);
+          if (!isPathInside(realTargetDir, realQuarantine)) {
+            throw new Error('安全拦截：隔离目录 _待清理 真实路径越界');
+          }
+          const desired = path.join(realQuarantine, path.basename(realSourcePath));
+          const finalDest = await renameSafely(realSourcePath, desired);
+          operations.push({
+            itemId: item.itemId,
+            action: 'trash',
+            fromAbsPath: realSourcePath,
+            toAbsPath: finalDest,
+            originalName: path.basename(realSourcePath),
+            snippet: item.snippet,
+            reason: item.reason,
+          });
+        } catch (err) {
+          errors.push({
+            itemId: item.itemId,
+            sourceAbsPath: item.sourceAbsPath,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    return (await persistRun())!;
+  } finally {
+    if (!persisted && operations.length > 0) {
+      await persistRun().catch(() => {});
+    }
   }
-
-  const appliedAt = new Date().toISOString();
-  const run: RunRecord = {
-    runId,
-    planId: plan.planId,
-    targetDir,
-    appliedAt,
-    status: 'applied',
-    createdDirs: Array.from(createdDirsSet),
-    operations,
-    errors,
-  };
-
-  await store.saveRun(run);
-
-  plan.status = 'applied';
-  plan.appliedRunId = runId;
-  plan.updatedAt = appliedAt;
-  await store.savePlan(plan);
-
-  const historyEntries: ArchiveIndexEntry[] = operations.map((op) => ({
-    runId,
-    targetDir,
-    appliedAt,
-    action: op.action,
-    originalName: op.originalName,
-    fromAbsPath: op.fromAbsPath,
-    toAbsPath: op.toAbsPath,
-    snippet: op.snippet,
-    reason: op.reason,
-    undone: false,
-  }));
-  await store.appendHistory(historyEntries);
-
-  return run;
 }
 
 export interface UndoResult {
@@ -424,17 +515,18 @@ export async function undoRun(store: TidyStore, runId: string): Promise<UndoResu
 
   let restoredCount = 0;
   const errors: Array<{ from: string; to: string; error: string }> = [];
+  const remainingOps: RunOpRecord[] = [];
 
   for (let i = run.operations.length - 1; i >= 0; i--) {
     const op = run.operations[i];
     if (!(await pathExists(op.toAbsPath))) {
       errors.push({ from: op.toAbsPath, to: op.fromAbsPath, error: '当前位置已找不到该文件（可能已被手动移动或清空废纸篓）' });
+      remainingOps.unshift(op);
       continue;
     }
     try {
       await fs.mkdir(path.dirname(op.fromAbsPath), { recursive: true });
-      const restoreDest = await resolveNonConflictingPath(op.fromAbsPath, op.toAbsPath);
-      await fs.rename(op.toAbsPath, restoreDest);
+      await renameSafely(op.toAbsPath, op.fromAbsPath);
       restoredCount += 1;
     } catch (err) {
       errors.push({
@@ -442,35 +534,47 @@ export async function undoRun(store: TidyStore, runId: string): Promise<UndoResu
         to: op.fromAbsPath,
         error: err instanceof Error ? err.message : String(err),
       });
+      remainingOps.unshift(op);
     }
   }
 
   // Remove newly created directories (deepest first) if now empty
   let removedDirsCount = 0;
   const sortedDirs = [...run.createdDirs].sort((a, b) => b.length - a.length);
+  const remainingDirs: string[] = [];
   for (const dir of sortedDirs) {
     try {
       const entries = await fs.readdir(dir);
       if (entries.length === 0) {
         await fs.rmdir(dir);
         removedDirsCount += 1;
+      } else {
+        remainingDirs.push(dir);
       }
     } catch {
-      // ignore non-empty or missing dirs
+      // ignore missing dirs
     }
   }
 
   const now = new Date().toISOString();
-  run.status = 'undone';
-  run.undoneAt = now;
-  await store.saveRun(run);
-  await store.markHistoryUndone(runId);
+  if (errors.length === 0) {
+    run.status = 'undone';
+    run.undoneAt = now;
+    run.createdDirs = [];
+    await store.saveRun(run);
+    await store.markHistoryUndone(runId);
 
-  const plan = await store.getPlan(run.planId);
-  if (plan) {
-    plan.status = 'undone';
-    plan.updatedAt = now;
-    await store.savePlan(plan);
+    const plan = await store.getPlan(run.planId);
+    if (plan) {
+      plan.status = 'undone';
+      plan.updatedAt = now;
+      await store.savePlan(plan);
+    }
+  } else {
+    // Keep run retryable with only the un-restored operations left
+    run.operations = remainingOps;
+    run.createdDirs = remainingDirs;
+    await store.saveRun(run);
   }
 
   return {

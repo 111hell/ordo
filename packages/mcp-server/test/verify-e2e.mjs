@@ -137,21 +137,52 @@ async function main() {
 
   // Symlink escape test (skip on Windows if unprivileged symlink creation is disallowed)
   let symlinkCreated = false;
+  const outsideDir = path.join(sandboxRoot, 'outside_dir');
+  await fs.mkdir(outsideDir, { recursive: true });
   try {
     await fs.symlink(outsideFile, path.join(targetDir, 'escape_link.txt'));
+    await fs.symlink(outsideDir, path.join(targetDir, 'escape_dir'));
     symlinkCreated = true;
   } catch {
-    // Windows without Developer Mode may disallow file symlinks
+    // Windows without Developer Mode may disallow symlinks
   }
+  await fs.writeFile(path.join(targetDir, '.env'), 'SECRET_KEY=should_never_be_touched\n', 'utf8');
   await fs.writeFile(path.join(targetDir, 'movie.mp4.crdownload'), 'partial', 'utf8');
 
   await fs.mkdir(path.join(targetDir, 'my-git-project', '.git'), { recursive: true });
   await fs.writeFile(path.join(targetDir, 'my-git-project', 'README.md'), 'keep untouched', 'utf8');
   await fs.mkdir(path.join(targetDir, '已有文档'), { recursive: true });
 
-  const transport = new StdioClientTransport({
+  // 0. Headless non-UI MCP client (Claude Code / Codex / Pi / Cursor) MUST NOT see or call app_* tools
+  const headlessTransport = new StdioClientTransport({
     command: 'node',
     args: [binPath, `--data-dir=${dataDir}`],
+  });
+  const headlessClient = new Client({ name: 'tidyplace-headless-client', version: '0.2.0' }, {});
+  await headlessClient.connect(headlessTransport);
+  try {
+    const { tools: headlessTools } = await headlessClient.listTools();
+    const headlessNames = headlessTools.map((t) => t.name);
+    assert.ok(headlessNames.includes('scan_folder'), 'Headless client should see model tools');
+    assert.ok(
+      !headlessNames.some((n) => n.startsWith('app_')),
+      `Headless client must NOT expose app_* tools, got: ${headlessNames.filter((n) => n.startsWith('app_')).join(', ')}`,
+    );
+    const deniedAllow = await headlessClient.callTool({ name: 'app_add_allowed_dir', arguments: { path: targetDir } });
+    assert.equal(deniedAllow.isError, true, 'Headless client must be rejected from calling app_add_allowed_dir');
+    assert.match(deniedAllow.content?.[0]?.text ?? '', /disabled|not found/i);
+
+    const deniedApply = await headlessClient.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: 'plan_fake' } });
+    assert.equal(deniedApply.isError, true, 'Headless client must be rejected from calling app_apply_tidy_plan');
+    assert.match(deniedApply.content?.[0]?.text ?? '', /disabled|not found/i);
+  } finally {
+    await headlessClient.close();
+  }
+
+  // Trusted MCP Apps UI host client (e.g. AGY launching with --ui-host)
+  const transport = new StdioClientTransport({
+    command: 'node',
+    args: [binPath, `--data-dir=${dataDir}`, '--ui-host'],
   });
   const client = new Client({ name: 'tidyplace-e2e-client', version: '0.2.0' }, {});
 
@@ -230,7 +261,7 @@ async function main() {
     const strictData = (await client.callTool({ name: 'scan_folder', arguments: { path: targetDir } })).structuredContent;
     assert.equal(strictData.privacyMode, 'strict');
     assert.equal(strictData.skippedInProgressCount, 1);
-    if (symlinkCreated) assert.equal(strictData.skippedSymlinkCount, 1);
+    if (symlinkCreated) assert.equal(strictData.skippedSymlinkCount, 2);
     assert.ok(!JSON.stringify(strictData).includes('Meeting Notes'));
 
     // 7. Standard mode full scan (OCR/PDF + zero-leak secret guard)
@@ -255,7 +286,7 @@ async function main() {
     const piiItem = scanData.items.find((i) => i.relativePath === '医保缴费记录.txt');
     assert.ok(piiItem?.snippet?.includes('个人医疗保险') && piiItem?.snippet?.includes('[已脱敏证件号]'));
 
-    // 8. Symlink thumbnail probe rejected
+    // 8. Symlink & hidden file thumbnail probe rejected
     if (symlinkCreated) {
       const badThumb = await client.callTool({
         name: 'app_get_thumbnail',
@@ -263,6 +294,103 @@ async function main() {
       });
       assert.ok(badThumb.structuredContent.error);
     }
+    const hiddenThumb = await client.callTool({
+      name: 'app_get_thumbnail',
+      arguments: { filePath: path.join(targetDir, '.env') },
+    });
+    assert.ok(hiddenThumb.structuredContent.error);
+
+    // 8b. Propose plan MUST reject protected dirs, hidden files, in-progress files, and symlink subdirs
+    const badProtectedSource = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: 'should fail',
+        items: [{ sourceRelPath: 'my-git-project/README.md', action: 'trash', reason: 'attack' }],
+      },
+    });
+    assert.equal(badProtectedSource.isError, true);
+
+    const badHiddenSource = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: 'should fail',
+        items: [{ sourceRelPath: '.env', action: 'trash', reason: 'attack' }],
+      },
+    });
+    assert.equal(badHiddenSource.isError, true);
+
+    const badProtectedDest = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: 'should fail',
+        items: [{ sourceRelPath: 'notes.md', action: 'move', targetSubdir: 'my-git-project', reason: 'attack' }],
+      },
+    });
+    assert.equal(badProtectedDest.isError, true);
+
+    if (symlinkCreated) {
+      const badSymlinkDest = await client.callTool({
+        name: 'propose_tidy_plan',
+        arguments: {
+          targetDir,
+          summary: 'should fail',
+          items: [{ sourceRelPath: 'notes.md', action: 'move', targetSubdir: 'escape_dir', reason: 'attack' }],
+        },
+      });
+      assert.equal(badSymlinkDest.isError, true);
+    }
+
+    // 8c. Paginated scan overwrites batch 1, yet content-detected secret (proxy-config.js) MUST stay guarded
+    await client.callTool({ name: 'scan_folder', arguments: { path: targetDir, offset: 6, maxFiles: 2 } });
+    const paginatedGuardRes = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: 'verify persisted secret guard + extension preservation',
+        items: [
+          { sourceRelPath: 'proxy-config.js', action: 'trash', reason: 'should be downgraded to keep' },
+          {
+            sourceRelPath: pngItem.relativePath,
+            action: 'move',
+            targetSubdir: '财务凭证',
+            targetName: '2026-12-09_滴滴发票_48.50',
+            reason: 'missing ext with decimal dot',
+          },
+          {
+            sourceRelPath: 'notes.md',
+            action: 'move',
+            targetSubdir: '已有文档',
+            targetName: 'notes.command',
+            reason: 'attempted ext hijack',
+          },
+        ],
+      },
+    });
+    const guardedPlan = paginatedGuardRes.structuredContent.plan;
+    const guardedJs = guardedPlan.items.find((i) => i.sourceRelPath === 'proxy-config.js');
+    assert.equal(guardedJs?.action, 'keep');
+    assert.equal(guardedJs?.enabled, false);
+    const fixedPng = guardedPlan.items.find((i) => i.sourceRelPath === pngItem.relativePath);
+    assert.equal(fixedPng?.targetName, '2026-12-09_滴滴发票_48.50.png');
+    const fixedMd = guardedPlan.items.find((i) => i.sourceRelPath === 'notes.md');
+    assert.equal(fixedMd?.targetName, 'notes.command.md');
+
+    // 8d. app_rename_group returns sanitizedSubdir and handles batch update cleanly
+    const renameGroupRes = await client.callTool({
+      name: 'app_rename_group',
+      arguments: {
+        planId: guardedPlan.planId,
+        itemIds: [fixedPng.itemId],
+        targetSubdir: '财务:凭证/2026/extra-depth',
+      },
+    });
+    assert.equal(renameGroupRes.structuredContent.sanitizedSubdir, '财务_凭证/2026');
+
+    // Re-scan full batch before main apply/undo check
+    await client.callTool({ name: 'scan_folder', arguments: { path: targetDir } });
 
     // 9. Propose plan + high-sensitivity auto-trash downgrade guardrail
     const proposeRes = await client.callTool({
@@ -339,7 +467,85 @@ async function main() {
     const jsPdf = await extractPdfTextJs(path.join(targetDir, '未命名.pdf'));
     assert.ok(jsPdf.text.includes('TidyPlace'));
 
-    console.log('✅ All 13 cross-platform standalone bundle / pagination / security / CLI / Undo E2E checks passed!');
+    // 14. Case-only rename & partial undo retryability & disallow validation
+    const casePlanRes = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: 'case-only rename & partial undo check',
+        items: [
+          { sourceRelPath: 'notes.md', action: 'move', targetSubdir: '', targetName: 'NOTES.md', reason: 'case rename' },
+          { sourceRelPath: '未命名.pdf', action: 'move', targetSubdir: '临时归档', targetName: '未命名.pdf', reason: 'undo retry test' },
+        ],
+      },
+    });
+    const casePlan = casePlanRes.structuredContent.plan;
+    const caseRun = (await client.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: casePlan.planId } }))
+      .structuredContent.run;
+    assert.equal(caseRun.errors.length, 0);
+    const entriesAfterCase = await fs.readdir(targetDir);
+    assert.ok(entriesAfterCase.includes('NOTES.md'), `Expected NOTES.md without _1 suffix, got: ${entriesAfterCase.join(', ')}`);
+
+    // Temporarily move one file aside so first undo partially fails -> run MUST stay retryable
+    const movedPdf = path.join(targetDir, '临时归档', '未命名.pdf');
+    const parkedPdf = path.join(sandboxRoot, 'parked.pdf');
+    await fs.rename(movedPdf, parkedPdf);
+    const partialUndo = (await client.callTool({ name: 'undo_tidy_run', arguments: { runId: caseRun.runId } }))
+      .structuredContent.undo;
+    assert.equal(partialUndo.restoredCount, 1);
+    assert.equal(partialUndo.errors.length, 1);
+
+    // Put file back and retry undo -> must succeed cleanly
+    await fs.mkdir(path.dirname(movedPdf), { recursive: true });
+    await fs.rename(parkedPdf, movedPdf);
+    const retryUndo = (await client.callTool({ name: 'undo_tidy_run', arguments: { runId: caseRun.runId } }))
+      .structuredContent.undo;
+    assert.equal(retryUndo.restoredCount, 1);
+    assert.equal(retryUndo.errors.length, 0);
+    await fs.access(path.join(targetDir, '未命名.pdf'));
+    await fs.access(path.join(targetDir, 'notes.md'));
+
+    // 15. mkdir collision with regular file during applyPlan must NOT crash or lose journal for earlier moves
+    await fs.writeFile(path.join(targetDir, '冲突文件'), 'plain file blocking subdir', 'utf8');
+    const mixedPlanRes = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: 'test journal survival on per-item subdir collision',
+        items: [
+          { sourceRelPath: 'notes.md', action: 'move', targetSubdir: '安全目录', targetName: 'notes.md', reason: 'should succeed' },
+          { sourceRelPath: '未命名.pdf', action: 'move', targetSubdir: '待冲突目录/子层', targetName: '未命名.pdf', reason: 'will collide after plan creation' },
+        ],
+      },
+    });
+    const mixedPlan = mixedPlanRes.structuredContent.plan;
+    // Create a file with the same name as '待冲突目录' AFTER plan creation to trigger runtime mkdir collision
+    await fs.writeFile(path.join(targetDir, '待冲突目录'), 'blocker', 'utf8');
+    const mixedRun = (await client.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: mixedPlan.planId } }))
+      .structuredContent.run;
+    assert.equal(mixedRun.operations.length, 1, 'Earlier move must be recorded in run journal');
+    assert.equal(mixedRun.errors.length, 1, 'Colliding subdir must be recorded as item error instead of aborting');
+    const undoMixed = (await client.callTool({ name: 'undo_tidy_run', arguments: { runId: mixedRun.runId } }))
+      .structuredContent.undo;
+    assert.equal(undoMixed.restoredCount, 1);
+    assert.equal(undoMixed.errors.length, 0);
+    await fs.access(path.join(targetDir, 'notes.md'));
+    await fs.unlink(path.join(targetDir, '冲突文件'));
+    await fs.unlink(path.join(targetDir, '待冲突目录'));
+
+    // CLI disallow must reject unlisted path instead of silently printing success
+    let disallowFailed = false;
+    try {
+      execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'disallow', path.join(sandboxRoot, 'nonexistent')], {
+        stdio: 'pipe',
+      });
+    } catch {
+      disallowFailed = true;
+    }
+    assert.equal(disallowFailed, true, 'tidy disallow on unlisted dir must exit non-zero');
+    execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'disallow', targetDir], { stdio: 'pipe' });
+
+    console.log('✅ All 15 cross-platform standalone bundle / security / pagination / CLI / Undo E2E checks passed!');
   } finally {
     await client.close();
     await fs.rm(sandboxRoot, { recursive: true, force: true });

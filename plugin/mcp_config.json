@@ -4,7 +4,7 @@
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/bin/tidyplace-mcp.mjs",
-        "--data-dir=${PLUGIN_DATA}"
+        "--ui-host"
       ]
     }
   }

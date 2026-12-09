@@ -101,13 +101,13 @@ export function expandUserPath(inputPath: string): string {
   const expanded =
     trimmed === '~'
       ? os.homedir()
-      : trimmed.startsWith('~/')
+      : trimmed.startsWith('~/') || trimmed.startsWith('~\\')
         ? path.join(os.homedir(), trimmed.slice(2))
         : trimmed;
   return path.resolve(expanded);
 }
 
-function hasHiddenPathSegment(absPath: string): boolean {
+export function hasHiddenPathSegment(absPath: string): boolean {
   const parts = absPath.split(/[\\/]/).filter(Boolean);
   return parts.some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..');
 }
@@ -231,6 +231,65 @@ export async function assertRealFileInsideDir(targetDir: string, candidatePath: 
   return realFile;
 }
 
+export async function assertSafeSourceRelPath(targetDir: string, sourceRelPath: string): Promise<string> {
+  const cleanRel = sourceRelPath.trim().replace(/^\.\/+/, '');
+  if (
+    !cleanRel ||
+    cleanRel.includes('/') ||
+    cleanRel.includes('\\') ||
+    cleanRel === '.' ||
+    cleanRel === '..' ||
+    cleanRel.startsWith('.')
+  ) {
+    throw new Error(`安全拦截：只允许整理目标目录顶层的非隐藏文件 (${sourceRelPath})`);
+  }
+  if (isInProgressOrPlaceholderFile(cleanRel)) {
+    throw new Error(`安全拦截：拒绝操作下载中或占位文件 (${cleanRel})`);
+  }
+  const sourceAbsPath = path.resolve(targetDir, cleanRel);
+  if (!isPathInside(targetDir, sourceAbsPath)) {
+    throw new Error(`源文件路径越界（必须在目标目录内）: ${sourceRelPath}`);
+  }
+  return assertRealFileInsideDir(targetDir, sourceAbsPath);
+}
+
+export async function assertSafeSubdirInDir(targetDir: string, cleanSubdir: string): Promise<string> {
+  const realDir = await fs.realpath(targetDir);
+  if (!cleanSubdir) return realDir;
+
+  const parts = cleanSubdir.split('/').filter(Boolean);
+  let cur = realDir;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    cur = path.join(cur, part);
+    try {
+      const st = await fs.lstat(cur);
+      if (st.isSymbolicLink()) {
+        throw new Error(`安全拦截：目标子目录不能为符号链接 (${cleanSubdir})`);
+      }
+      if (!st.isDirectory()) {
+        throw new Error(`目标子目录与已有普通文件重名 (${part})`);
+      }
+      if (i === 0) {
+        const protectedInfo = await detectProtectedDirectory(cur, part);
+        if (protectedInfo) {
+          throw new Error(`安全拦截：禁止向受保护目录 (${protectedInfo.name}: ${protectedInfo.reason}) 写入文件`);
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
+  }
+  const finalPath = path.join(realDir, cleanSubdir);
+  if (!isPathInside(realDir, finalPath)) {
+    throw new Error(`目标子目录越界: ${cleanSubdir}`);
+  }
+  return finalPath;
+}
+
 export function isInProgressOrPlaceholderFile(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   const ext = path.extname(lower);
@@ -285,7 +344,7 @@ export function sanitizeFileName(proposedName: string | undefined, fallbackOrigi
     return fallbackOriginalName;
   }
   const proposedExt = path.extname(raw);
-  if (!proposedExt && origExt) {
+  if (origExt && proposedExt.toLowerCase() !== origExt.toLowerCase()) {
     raw = `${raw}${origExt}`;
   }
   if (raw.length > 140) {

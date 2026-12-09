@@ -1,15 +1,18 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   applyPlan,
+  assertSafeSubdirInDir,
   createPlan,
   generateThumbnail,
+  hasHiddenPathSegment,
   isPathInside,
   pickFolderNative,
   revealInFinder,
+  sanitizeSubdir,
   scanFolder,
   TidyStore,
   undoRun,
@@ -28,6 +31,8 @@ export interface TidyServerOptions {
   uiHtmlPath?: string;
   /** Optional override for headless trusted CLI/automation contexts */
   allowModelApply?: boolean;
+  /** Enable app-only UI tools upfront (only for trusted MCP Apps hosts like AGY) */
+  enableAppTools?: boolean;
 }
 
 function resolveDefaultUiHtmlPath(): string {
@@ -126,7 +131,10 @@ async function isFileKnownToStore(store: TidyStore, candidatePath: string): Prom
   for (const allowed of settings.allowedDirs) {
     try {
       const realAllowed = await fs.realpath(allowed);
-      if (isPathInside(realAllowed, resolved)) return true;
+      if (isPathInside(realAllowed, resolved)) {
+        const rel = path.relative(realAllowed, resolved);
+        if (!hasHiddenPathSegment(rel)) return true;
+      }
     } catch {
       // ignore missing allowed dir
     }
@@ -173,7 +181,7 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
   const store = new TidyStore(options.dataDir);
   const server = new McpServer({
     name: 'tidyplace',
-    version: '0.2.0',
+    version: '0.2.2',
   });
 
   // 1. MCP App UI Resource
@@ -488,278 +496,334 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
 
   // =========================================================================
   // App-only internal tools (visibility: ["app"] — HIDDEN from LLM completely)
+  // Disabled by default for non-UI MCP hosts (Claude Code / Codex / Pi / Cursor)
+  // so standard hosts that ignore _meta.ui.visibility cannot expose them to LLMs.
   // =========================================================================
+  const appTools: RegisteredTool[] = [];
+  const trackAppTool = (tool: RegisteredTool) => {
+    appTools.push(tool);
+    if (!options.enableAppTools) {
+      tool.disable();
+    }
+    return tool;
+  };
 
-  server.registerTool(
-    'app_get_state',
-    {
-      title: 'Fetch TidyPlace UI state',
-      description: 'App-only tool to load active plan, recent plans, runs, and security settings.',
-      inputSchema: { planId: z.string().optional() },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async (args) => {
-      const state = await buildUiStatePayload(store, args?.planId);
-      return { content: [{ type: 'text', text: 'ok' }], structuredContent: state };
-    },
-  );
-
-  server.registerTool(
-    'app_apply_tidy_plan',
-    {
-      title: 'Human-approved apply from UI',
-      description: 'App-only execution endpoint invoked exclusively by user click in the UI.',
-      inputSchema: { planId: z.string() },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ planId }) => {
-      const run = await applyPlan(store, planId);
-      const state = await buildUiStatePayload(store, planId);
-      return {
-        content: [{ type: 'text', text: 'applied' }],
-        structuredContent: { run, ...state },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_pick_and_allow_dir',
-    {
-      title: 'Pick a local folder via macOS Finder and add to allowlist',
-      description: 'App-only tool opening native folder picker and authorizing the chosen directory.',
-      inputSchema: {},
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async () => {
-      const pickedPath = await pickFolderNative();
-      if (!pickedPath) {
-        const settings = await store.getSettings();
-        return {
-          content: [{ type: 'text', text: 'cancelled' }],
-          structuredContent: { cancelled: true, settings },
-        };
+  server.server.oninitialized = () => {
+    if (options.enableAppTools) return;
+    const caps = server.server.getClientCapabilities() as
+      | { extensions?: Record<string, unknown> }
+      | undefined;
+    if (caps?.extensions?.['io.modelcontextprotocol/ui']) {
+      for (const tool of appTools) {
+        tool.enable();
       }
-      const settings = await store.addAllowedDir(pickedPath);
-      return {
-        content: [{ type: 'text', text: 'authorized' }],
-        structuredContent: { cancelled: false, pickedPath, settings },
-      };
-    },
-  );
+    }
+  };
 
-  server.registerTool(
-    'app_add_allowed_dir',
-    {
-      title: 'Add directory path to allowlist',
-      description: 'App-only tool to validate and authorize a manually entered folder path.',
-      inputSchema: { path: z.string() },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ path: inputPath }) => {
-      const settings = await store.addAllowedDir(inputPath);
-      return {
-        content: [{ type: 'text', text: 'authorized' }],
-        structuredContent: { settings },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_remove_allowed_dir',
-    {
-      title: 'Remove directory from allowlist',
-      description: 'App-only tool to revoke authorization for a folder.',
-      inputSchema: { path: z.string() },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ path: inputPath }) => {
-      const settings = await store.removeAllowedDir(inputPath);
-      return {
-        content: [{ type: 'text', text: 'removed' }],
-        structuredContent: { settings },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_update_settings',
-    {
-      title: 'Update privacy mode or execution lock',
-      description: 'App-only tool to persist user security settings.',
-      inputSchema: {
-        privacyMode: z.enum(['standard', 'strict']).optional(),
-        requireUiApproval: z.boolean().optional(),
+  trackAppTool(
+    server.registerTool(
+      'app_get_state',
+      {
+        title: 'Fetch TidyPlace UI state',
+        description: 'App-only tool to load active plan, recent plans, runs, and security settings.',
+        inputSchema: { planId: z.string().optional() },
+        _meta: { ui: { visibility: ['app'] } },
       },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ privacyMode, requireUiApproval }) => {
-      const settings = await store.updateSettings({ privacyMode, requireUiApproval });
-      return {
-        content: [{ type: 'text', text: 'updated' }],
-        structuredContent: { settings },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_clear_caches',
-    {
-      title: 'Clear local scan caches and history index',
-      description: 'App-only tool to wipe cached scan snapshots and history search index.',
-      inputSchema: {},
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async () => {
-      const result = await store.clearCachesAndHistory();
-      return {
-        content: [{ type: 'text', text: 'cleared' }],
-        structuredContent: result,
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_get_thumbnail',
-    {
-      title: 'Load file thumbnail lazily',
-      description: 'App-only tool to render local image/PDF thumbnails without entering model context.',
-      inputSchema: {
-        filePath: z.string(),
-        maxSize: z.number().int().min(64).max(480).optional(),
+      async (args) => {
+        const state = await buildUiStatePayload(store, args?.planId);
+        return { content: [{ type: 'text', text: 'ok' }], structuredContent: state };
       },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ filePath, maxSize }) => {
-      const allowed = await isFileKnownToStore(store, filePath);
-      if (!allowed) {
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_apply_tidy_plan',
+      {
+        title: 'Human-approved apply from UI',
+        description: 'App-only execution endpoint invoked exclusively by user click in the UI.',
+        inputSchema: { planId: z.string() },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ planId }) => {
+        const run = await applyPlan(store, planId);
+        const state = await buildUiStatePayload(store, planId);
         return {
-          content: [{ type: 'text', text: 'forbidden' }],
-          structuredContent: { error: '文件路径不在授权范围内或为符号链接' },
+          content: [{ type: 'text', text: 'applied' }],
+          structuredContent: { run, ...state },
         };
-      }
-      const thumb = await generateThumbnail(filePath, maxSize ?? 200);
-      if (!thumb) {
-        return {
-          content: [{ type: 'text', text: 'unavailable' }],
-          structuredContent: { unavailable: true },
-        };
-      }
-      return {
-        content: [{ type: 'text', text: 'ok' }],
-        structuredContent: thumb as unknown as Record<string, unknown>,
-      };
-    },
+      },
+    ),
   );
 
-  server.registerTool(
-    'app_update_plan_item',
-    {
-      title: 'Update plan item in local store',
-      description: 'App-only tool to persist checkbox toggle, action change, subdir or filename edits.',
-      inputSchema: {
-        planId: z.string(),
-        itemId: z.string(),
-        enabled: z.boolean().optional(),
-        action: z.enum(['move', 'trash', 'keep']).optional(),
-        targetSubdir: z.string().optional(),
-        targetName: z.string().optional(),
+  trackAppTool(
+    server.registerTool(
+      'app_pick_and_allow_dir',
+      {
+        title: 'Pick a local folder via macOS Finder and add to allowlist',
+        description: 'App-only tool opening native folder picker and authorizing the chosen directory.',
+        inputSchema: {},
+        _meta: { ui: { visibility: ['app'] } },
       },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ planId, itemId, enabled, action, targetSubdir, targetName }) => {
-      const updated = await updatePlanItem(store, planId, itemId, {
-        enabled,
-        action,
-        targetSubdir,
-        targetName,
-      });
-      return {
-        content: [{ type: 'text', text: 'updated' }],
-        structuredContent: { plan: updated },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_bulk_toggle_items',
-    {
-      title: 'Bulk toggle plan items',
-      description: 'App-only tool to toggle enabled state for a group of items.',
-      inputSchema: {
-        planId: z.string(),
-        itemIds: z.array(z.string()),
-        enabled: z.boolean(),
-      },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ planId, itemIds, enabled }) => {
-      const plan = await store.getPlan(planId);
-      if (!plan) throw new Error(`找不到计划: ${planId}`);
-      if (plan.status === 'applied') throw new Error('已执行的计划不可编辑');
-      const idSet = new Set(itemIds);
-      for (const item of plan.items) {
-        if (idSet.has(item.itemId) && item.action !== 'keep') {
-          item.enabled = enabled;
+      async () => {
+        const pickedPath = await pickFolderNative();
+        if (!pickedPath) {
+          const settings = await store.getSettings();
+          return {
+            content: [{ type: 'text', text: 'cancelled' }],
+            structuredContent: { cancelled: true, settings },
+          };
         }
-      }
-      plan.updatedAt = new Date().toISOString();
-      await store.savePlan(plan);
-      return {
-        content: [{ type: 'text', text: 'updated' }],
-        structuredContent: { plan },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_rename_group',
-    {
-      title: 'Rename target subdir for a group of items',
-      description: 'App-only tool to rename the target subdirectory for multiple move items at once.',
-      inputSchema: {
-        planId: z.string(),
-        itemIds: z.array(z.string()),
-        targetSubdir: z.string(),
-      },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ planId, itemIds, targetSubdir }) => {
-      let latestPlan: TidyPlan | null = null;
-      for (const itemId of itemIds) {
-        latestPlan = await updatePlanItem(store, planId, itemId, { targetSubdir });
-      }
-      if (!latestPlan) {
-        latestPlan = await store.getPlan(planId);
-      }
-      return {
-        content: [{ type: 'text', text: 'renamed' }],
-        structuredContent: { plan: latestPlan },
-      };
-    },
-  );
-
-  server.registerTool(
-    'app_reveal_in_finder',
-    {
-      title: 'Reveal file in Finder',
-      description: 'App-only tool to highlight a file in macOS Finder.',
-      inputSchema: { filePath: z.string() },
-      _meta: { ui: { visibility: ['app'] } },
-    },
-    async ({ filePath }) => {
-      const allowed = await isFileKnownToStore(store, filePath);
-      if (!allowed) {
+        const settings = await store.addAllowedDir(pickedPath);
         return {
-          content: [{ type: 'text', text: 'forbidden' }],
-          structuredContent: { ok: false, error: '路径未授权或为符号链接' },
+          content: [{ type: 'text', text: 'authorized' }],
+          structuredContent: { cancelled: false, pickedPath, settings },
         };
-      }
-      const ok = await revealInFinder(filePath);
-      return {
-        content: [{ type: 'text', text: ok ? 'ok' : 'failed' }],
-        structuredContent: { ok },
-      };
-    },
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_add_allowed_dir',
+      {
+        title: 'Add directory path to allowlist',
+        description: 'App-only tool to validate and authorize a manually entered folder path.',
+        inputSchema: { path: z.string() },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ path: inputPath }) => {
+        const settings = await store.addAllowedDir(inputPath);
+        return {
+          content: [{ type: 'text', text: 'authorized' }],
+          structuredContent: { settings },
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_remove_allowed_dir',
+      {
+        title: 'Remove directory from allowlist',
+        description: 'App-only tool to revoke authorization for a folder.',
+        inputSchema: { path: z.string() },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ path: inputPath }) => {
+        const settings = await store.removeAllowedDir(inputPath);
+        return {
+          content: [{ type: 'text', text: 'removed' }],
+          structuredContent: { settings },
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_update_settings',
+      {
+        title: 'Update privacy mode or execution lock',
+        description: 'App-only tool to persist user security settings.',
+        inputSchema: {
+          privacyMode: z.enum(['standard', 'strict']).optional(),
+          requireUiApproval: z.boolean().optional(),
+        },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ privacyMode, requireUiApproval }) => {
+        const settings = await store.updateSettings({ privacyMode, requireUiApproval });
+        return {
+          content: [{ type: 'text', text: 'updated' }],
+          structuredContent: { settings },
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_clear_caches',
+      {
+        title: 'Clear local scan caches and history index',
+        description: 'App-only tool to wipe cached scan snapshots and history search index.',
+        inputSchema: {},
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async () => {
+        const result = await store.clearCachesAndHistory();
+        return {
+          content: [{ type: 'text', text: 'cleared' }],
+          structuredContent: result,
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_get_thumbnail',
+      {
+        title: 'Load file thumbnail lazily',
+        description: 'App-only tool to render local image/PDF thumbnails without entering model context.',
+        inputSchema: {
+          filePath: z.string(),
+          maxSize: z.number().int().min(64).max(480).optional(),
+        },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ filePath, maxSize }) => {
+        const allowed = await isFileKnownToStore(store, filePath);
+        if (!allowed) {
+          return {
+            content: [{ type: 'text', text: 'forbidden' }],
+            structuredContent: { error: '文件路径不在授权范围内或为符号链接' },
+          };
+        }
+        const thumb = await generateThumbnail(filePath, maxSize ?? 200);
+        if (!thumb) {
+          return {
+            content: [{ type: 'text', text: 'unavailable' }],
+            structuredContent: { unavailable: true },
+          };
+        }
+        return {
+          content: [{ type: 'text', text: 'ok' }],
+          structuredContent: thumb as unknown as Record<string, unknown>,
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_update_plan_item',
+      {
+        title: 'Update plan item in local store',
+        description: 'App-only tool to persist checkbox toggle, action change, subdir or filename edits.',
+        inputSchema: {
+          planId: z.string(),
+          itemId: z.string(),
+          enabled: z.boolean().optional(),
+          action: z.enum(['move', 'trash', 'keep']).optional(),
+          targetSubdir: z.string().optional(),
+          targetName: z.string().optional(),
+        },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ planId, itemId, enabled, action, targetSubdir, targetName }) => {
+        const updated = await updatePlanItem(store, planId, itemId, {
+          enabled,
+          action,
+          targetSubdir,
+          targetName,
+        });
+        return {
+          content: [{ type: 'text', text: 'updated' }],
+          structuredContent: { plan: updated },
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_bulk_toggle_items',
+      {
+        title: 'Bulk toggle plan items',
+        description: 'App-only tool to toggle enabled state for a group of items.',
+        inputSchema: {
+          planId: z.string(),
+          itemIds: z.array(z.string()),
+          enabled: z.boolean(),
+        },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ planId, itemIds, enabled }) => {
+        const plan = await store.getPlan(planId);
+        if (!plan) throw new Error(`找不到计划: ${planId}`);
+        if (plan.status === 'applied') throw new Error('已执行的计划不可编辑');
+        const idSet = new Set(itemIds);
+        for (const item of plan.items) {
+          if (idSet.has(item.itemId) && item.action !== 'keep') {
+            item.enabled = enabled;
+          }
+        }
+        plan.updatedAt = new Date().toISOString();
+        await store.savePlan(plan);
+        return {
+          content: [{ type: 'text', text: 'updated' }],
+          structuredContent: { plan },
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_rename_group',
+      {
+        title: 'Rename target subdir for a group of items',
+        description: 'App-only tool to rename the target subdirectory for multiple move items at once.',
+        inputSchema: {
+          planId: z.string(),
+          itemIds: z.array(z.string()),
+          targetSubdir: z.string(),
+        },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ planId, itemIds, targetSubdir }) => {
+        const plan = await store.getPlan(planId);
+        if (!plan) throw new Error(`找不到整理计划: ${planId}`);
+        if (plan.status === 'applied') {
+          throw new Error('该计划已执行，不能直接修改（如需重来可先一键撤回）');
+        }
+        const cleanSubdir = sanitizeSubdir(targetSubdir);
+        if (cleanSubdir) {
+          await assertSafeSubdirInDir(plan.targetDir, cleanSubdir);
+        }
+        const idSet = new Set(itemIds);
+        for (const item of plan.items) {
+          if (idSet.has(item.itemId) && item.action === 'move') {
+            item.targetSubdir = cleanSubdir;
+          }
+        }
+        plan.updatedAt = new Date().toISOString();
+        await store.savePlan(plan);
+        return {
+          content: [{ type: 'text', text: 'renamed' }],
+          structuredContent: { plan, sanitizedSubdir: cleanSubdir },
+        };
+      },
+    ),
+  );
+
+  trackAppTool(
+    server.registerTool(
+      'app_reveal_in_finder',
+      {
+        title: 'Reveal file in Finder',
+        description: 'App-only tool to highlight a file in macOS Finder.',
+        inputSchema: { filePath: z.string() },
+        _meta: { ui: { visibility: ['app'] } },
+      },
+      async ({ filePath }) => {
+        const allowed = await isFileKnownToStore(store, filePath);
+        if (!allowed) {
+          return {
+            content: [{ type: 'text', text: 'forbidden' }],
+            structuredContent: { ok: false, error: '路径未授权或为符号链接' },
+          };
+        }
+        const ok = await revealInFinder(filePath);
+        return {
+          content: [{ type: 'text', text: ok ? 'ok' : 'failed' }],
+          structuredContent: { ok },
+        };
+      },
+    ),
   );
 
   return { server, store };

@@ -63,6 +63,8 @@ export interface ScanResult {
   nextOffset: number | null;
   remainingFiles: number;
   truncated: boolean;
+  /** Accumulated sensitivity findings across paginated batches for this directory */
+  knownSensitive?: Record<string, { level: 'high' | 'medium'; reasons: string[] }>;
   items: ScannedItem[];
 }
 
