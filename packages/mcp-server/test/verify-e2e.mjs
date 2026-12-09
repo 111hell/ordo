@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -447,6 +447,89 @@ async function main() {
     const blockedApply = await client.callTool({ name: 'apply_ordo_plan', arguments: { planId: plan.planId } });
     assert.equal(blockedApply.isError, true);
 
+    // 10b. Terminal Bento view (`ordo show`) & compact Markdown (`ordo show --md`) for Pi / SSH
+    const termOut = execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'show', plan.planId], {
+      encoding: 'utf8',
+    });
+    assert.ok(termOut.includes(plan.planId), 'ordo show must include planId');
+    assert.ok(termOut.includes('财务凭证') && termOut.includes('已有文档'), 'ordo show must render grouped target dirs');
+    assert.ok(termOut.includes(`ordo ui ${plan.planId}`) && termOut.includes(`ordo apply ${plan.planId}`));
+
+    const mdOut = execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'show', plan.planId, '--md'], {
+      encoding: 'utf8',
+    });
+    assert.ok(mdOut.includes(plan.planId) && mdOut.includes('财务凭证') && mdOut.includes(`ordo apply ${plan.planId}`));
+
+    // 10c. Standalone local browser UI (`ordo ui --no-open`) for Codex / Cursor / Claude Code
+    const uiChild = spawn('node', [binPath, `--data-dir=${dataDir}`, 'ui', plan.planId, '--no-open'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      const uiUrl = await new Promise((resolve, reject) => {
+        let buf = '';
+        const timer = setTimeout(() => reject(new Error(`ordo ui failed to start in time; stdout=${buf}`)), 8000);
+        uiChild.stdout.setEncoding('utf8');
+        uiChild.stdout.on('data', (chunk) => {
+          buf += chunk;
+          const m = buf.match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]*/);
+          if (m) {
+            clearTimeout(timer);
+            resolve(m[0]);
+          }
+        });
+        uiChild.once('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`ordo ui exited early with code ${code}; stdout=${buf}`));
+        });
+      });
+
+      const parsedUrl = new URL(uiUrl);
+      const htmlResp = await fetch(uiUrl);
+      assert.equal(htmlResp.status, 200);
+      const htmlText = await htmlResp.text();
+      assert.ok(htmlText.includes('window.__ORDO_LOCAL_BRIDGE__'), 'HTML must inject local bridge bootstrap');
+      const tokenMatch = htmlText.match(/"token":"([0-9a-f]{64})"/);
+      assert.ok(tokenMatch, 'Must inject 64-hex session token');
+      const sessionToken = tokenMatch[1];
+
+      // Security: missing token MUST return 403
+      const noTokenResp = await fetch(`${parsedUrl.origin}/api/tool`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'app_get_state', args: {} }),
+      });
+      assert.equal(noTokenResp.status, 403, 'Missing X-Ordo-Token must be rejected with 403');
+
+      // Security: cross-origin CSRF attempt MUST return 403 even with token
+      const badOriginResp = await fetch(`${parsedUrl.origin}/api/tool`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Ordo-Token': sessionToken,
+          Origin: 'https://evil.example',
+        },
+        body: JSON.stringify({ name: 'app_get_state', args: {} }),
+      });
+      assert.equal(badOriginResp.status, 403, 'Cross-origin request must be rejected with 403');
+
+      // Authorized loopback request loads exact plan & state
+      const stateResp = await fetch(`${parsedUrl.origin}/api/tool`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Ordo-Token': sessionToken,
+          Origin: parsedUrl.origin,
+        },
+        body: JSON.stringify({ name: 'app_get_state', args: { planId: plan.planId } }),
+      });
+      assert.equal(stateResp.status, 200);
+      const stateJson = await stateResp.json();
+      assert.equal(stateJson.ok, true);
+      assert.equal(stateJson.structuredContent?.plan?.planId, plan.planId);
+    } finally {
+      uiChild.kill('SIGTERM');
+    }
+
     // 11. Human UI app_apply_ordo_plan succeeds
     const applyRes = await client.callTool({ name: 'app_apply_ordo_plan', arguments: { planId: plan.planId } });
     const run = applyRes.structuredContent.run;
@@ -545,7 +628,7 @@ async function main() {
     assert.equal(disallowFailed, true, 'ordo disallow on unlisted dir must exit non-zero');
     execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'disallow', targetDir], { stdio: 'pipe' });
 
-    console.log('✅ All 15 cross-platform standalone bundle / security / pagination / CLI / Undo E2E checks passed!');
+    console.log('✅ All 17 cross-platform standalone bundle / security / local UI / Markdown / pagination / CLI / Undo E2E checks passed!');
   } finally {
     await client.close();
     await fs.rm(sandboxRoot, { recursive: true, force: true });

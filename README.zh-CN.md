@@ -94,11 +94,13 @@ flowchart LR
 安全策略与目录授权**永远不能被大模型修改**，仅能由你在面板或终端操作：
 
 ```bash
+ordo ui [planId]                 # 浏览器打开 Bento 缩略图工作台（Codex/Cursor/Claude 通用）
+ordo show [planId] [--all]       # 终端查看 Markdown 整理明细表（适合 Pi / SSH）
 ordo policy                      # 查看已授权目录、隐私模式与执行锁
 ordo allow ~/Documents/杂物      # 授权新目录（或 ordo allow --pick 呼出系统弹窗）
 ordo strict                      # 秒切隐私模式：strict（零正文）| standard（脱敏）
 ordo lock on                     # 防提示词注入执行锁：on | off
-ordo apply <planId>              # 无界面 Agent 终端确认执行
+ordo apply <planId>              # 终端直接确认执行
 ordo undo [runId]                # 100% 一键原路撤回（含还原废纸篓）
 ```
 

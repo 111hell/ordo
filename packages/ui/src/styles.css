@@ -961,3 +961,40 @@ body {
   object-fit: contain;
   background: var(--bg-2);
 }
+
+/* Standalone local browser mode (`ordo ui`) */
+body.standalone-browser {
+  background: var(--bg-2);
+  min-height: 100vh;
+}
+
+body.standalone-browser .app-shell {
+  max-width: 1080px;
+  min-height: 100vh;
+  margin: 0 auto;
+  background: var(--bg-1);
+  border-left: 1px solid var(--border-1);
+  border-right: 1px solid var(--border-1);
+}
+
+@media (prefers-color-scheme: dark) {
+  body.standalone-browser {
+    --bg-1: #111318;
+    --bg-2: #181b22;
+    --bg-3: #222631;
+    --text-1: #f0f2f6;
+    --text-2: #a9b1c2;
+    --text-3: #767f93;
+    --border-1: #262b36;
+    --border-2: #353c4c;
+    --accent-bg: rgba(59, 130, 246, 0.16);
+    --accent-text: #60a5fa;
+    --accent-border: rgba(96, 165, 250, 0.35);
+    --success-bg: rgba(34, 197, 94, 0.16);
+    --success-text: #4ade80;
+    --danger-bg: rgba(239, 68, 68, 0.16);
+    --danger-text: #f87171;
+    --warning-bg: rgba(245, 158, 11, 0.16);
+    --warning-text: #fbbf24;
+  }
+}

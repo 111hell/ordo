@@ -1,7 +1,7 @@
 {
   "name": "ordo",
   "displayName": "Ordo",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Ordo — Local-first cross-platform folder organizer (macOS / Windows / Linux) with privacy guard, offline OCR, PDF extraction, visual Bento review UI, safe trash, and 100% transactional undo.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -1,6 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -8,20 +5,17 @@ import {
   assertSafeSubdirInDir,
   createPlan,
   generateThumbnail,
-  hasHiddenPathSegment,
-  isPathInside,
+  OrdoStore,
   pickFolderNative,
   revealInFinder,
   sanitizeSubdir,
   scanFolder,
-  OrdoStore,
   undoRun,
   updatePlanItem,
   type OrdoPlan,
 } from '@ordo/core';
 import { z } from 'zod';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { buildUiStatePayload, isFileKnownToStore, readUiHtml } from './uiActions.js';
 
 export const APP_URI = 'ui://ordo/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
@@ -35,55 +29,6 @@ export interface OrdoServerOptions {
   enableAppTools?: boolean;
 }
 
-function resolveDefaultUiHtmlPath(): string {
-  const candidates = [
-    process.env.ORDO_UI_HTML,
-    path.resolve(__dirname, 'ui.html'),
-    path.resolve(__dirname, '../../ui/dist/index.html'),
-    path.resolve(__dirname, '../../../packages/ui/dist/index.html'),
-    path.resolve(process.cwd(), 'dist/ui.html'),
-    path.resolve(process.cwd(), 'packages/ui/dist/index.html'),
-  ].filter((p): p is string => Boolean(p));
-
-  for (const candidate of candidates) {
-    try {
-      // Check asynchronously in readUiHtml; prefer first candidate that exists
-      if (candidate) return candidate;
-    } catch {
-      // continue
-    }
-  }
-  return candidates[0];
-}
-
-async function readUiHtml(explicitPath?: string): Promise<string> {
-  const candidates = [
-    explicitPath,
-    process.env.ORDO_UI_HTML,
-    path.resolve(__dirname, 'ui.html'),
-    path.resolve(__dirname, '../../ui/dist/index.html'),
-    path.resolve(__dirname, '../../../packages/ui/dist/index.html'),
-    path.resolve(process.cwd(), 'dist/ui.html'),
-    path.resolve(process.cwd(), 'packages/ui/dist/index.html'),
-  ].filter((p): p is string => Boolean(p));
-
-  for (const target of candidates) {
-    try {
-      return await fs.readFile(target, 'utf8');
-    } catch {
-      // try next candidate
-    }
-  }
-  return `<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>Ordo</title></head>
-<body style="font-family:system-ui;padding:24px;">
-  <h2>Ordo UI 尚未构建</h2>
-  <p>请运行 <code>pnpm run build</code> 生成前端单文件界面 (${resolveDefaultUiHtmlPath()})。</p>
-</body>
-</html>`;
-}
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -91,7 +36,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function summarizePlanForModel(plan: OrdoPlan, requireUiApproval: boolean): string {
+function summarizePlanForModel(plan: OrdoPlan, requireUiApproval: boolean, isUiHost: boolean): string {
   const moveCount = plan.items.filter((i) => i.enabled && i.action === 'move').length;
   const trashCount = plan.items.filter((i) => i.enabled && i.action === 'trash').length;
   const keepCount = plan.items.filter((i) => !i.enabled || i.action === 'keep').length;
@@ -99,89 +44,33 @@ function summarizePlanForModel(plan: OrdoPlan, requireUiApproval: boolean): stri
   const subdirs = Array.from(
     new Set(plan.items.filter((i) => i.enabled && i.action === 'move' && i.targetSubdir).map((i) => i.targetSubdir)),
   );
+  const nextStepLine = isUiHost
+    ? requireUiApproval
+      ? `安全执行锁已开启：请用户在 Ordo 面板中点击「一键整理」，或在终端运行 ordo ui ${plan.planId} / ordo apply ${plan.planId} 确认执行。`
+      : `请等待用户确认后再执行整理，执行后随时支持一键撤回。`
+    : [
+        `当前宿主不支持内嵌 MCP Apps 面板，请务必在回复中用清晰 Markdown 表格向用户展示方案，并附上以下命令：`,
+        `  - 浏览器 Bento 缩略图面板（推荐 Codex / Cursor / Claude Code）：ordo ui ${plan.planId}`,
+        `  - 终端 Markdown 完整明细（适合 Pi / SSH）：ordo show ${plan.planId}`,
+        `  - 终端直接确认执行：ordo apply ${plan.planId}`,
+        `  - 随时一键原路撤回：ordo undo`,
+      ].join('\n');
   return [
     `已生成原地整理方案 (${plan.planId})`,
     `目标目录: ${plan.targetDir}`,
     `摘要: ${plan.summary}`,
     `统计: 移动/重命名 ${moveCount} 项，移入废纸篓 ${trashCount} 项，保留不动 ${keepCount} 项${sensCount > 0 ? `（含本地隐私守卫保护 ${sensCount} 项）` : ''}`,
     subdirs.length > 0 ? `目标子目录: ${subdirs.join('、')}` : '目标子目录: 原地重命名',
-    requireUiApproval
-      ? `安全执行锁已开启：请用户在 Ordo 面板中点击「一键整理」，或在终端运行 ordo apply ${plan.planId} 确认执行。`
-      : `请等待用户确认后再执行整理，执行后随时支持一键撤回。`,
+    nextStepLine,
   ].join('\n');
-}
-
-async function isFileKnownToStore(store: OrdoStore, candidatePath: string): Promise<boolean> {
-  let lstat;
-  try {
-    lstat = await fs.lstat(candidatePath);
-  } catch {
-    return false;
-  }
-  if (lstat.isSymbolicLink() || !lstat.isFile()) return false;
-
-  let resolved: string;
-  try {
-    resolved = await fs.realpath(candidatePath);
-  } catch {
-    return false;
-  }
-
-  const settings = await store.getSettings();
-  for (const allowed of settings.allowedDirs) {
-    try {
-      const realAllowed = await fs.realpath(allowed);
-      if (isPathInside(realAllowed, resolved)) {
-        const rel = path.relative(realAllowed, resolved);
-        if (!hasHiddenPathSegment(rel)) return true;
-      }
-    } catch {
-      // ignore missing allowed dir
-    }
-  }
-
-  const runs = await store.listRuns(30);
-  for (const run of runs) {
-    for (const op of run.operations) {
-      try {
-        if ((await fs.realpath(op.toAbsPath)) === resolved) return true;
-      } catch {
-        // ignore moved/missing
-      }
-    }
-  }
-  return false;
-}
-
-async function buildUiStatePayload(store: OrdoStore, planId?: string) {
-  const [plans, recentRuns, settings] = await Promise.all([
-    store.listPlans(15),
-    store.listRuns(15),
-    store.getSettings(),
-  ]);
-  const activePlan = planId ? await store.getPlan(planId) : plans[0] ?? null;
-  const recentPlans = plans.map((p) => ({
-    planId: p.planId,
-    targetDir: p.targetDir,
-    summary: p.summary,
-    status: p.status,
-    updatedAt: p.updatedAt,
-    itemCount: p.items.length,
-    appliedRunId: p.appliedRunId,
-  }));
-  return {
-    plan: activePlan,
-    recentPlans,
-    recentRuns,
-    settings,
-  };
 }
 
 export function createOrdoServer(options: OrdoServerOptions = {}) {
   const store = new OrdoStore(options.dataDir);
+  let isUiHost = Boolean(options.enableAppTools);
   const server = new McpServer({
     name: 'ordo',
-    version: '0.3.0',
+    version: '0.3.1',
   });
 
   // 1. MCP App UI Resource
@@ -196,6 +85,7 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
         ui: {
           prefersBorder: false,
         },
+        'openai/widgetPrefersBorder': false,
       },
     },
     async () => {
@@ -340,6 +230,9 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
         ui: {
           resourceUri: APP_URI,
         },
+        'ui/resourceUri': APP_URI,
+        'openai/outputTemplate': APP_URI,
+        'openai/widgetAccessible': true,
       },
     },
     async ({ targetDir, summary, items }) => {
@@ -348,7 +241,7 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
       const locked = state.settings.requireUiApproval && !options.allowModelApply;
 
       return {
-        content: [{ type: 'text', text: summarizePlanForModel(plan, locked) }],
+        content: [{ type: 'text', text: summarizePlanForModel(plan, locked, isUiHost) }],
         structuredContent: {
           mode: 'plan',
           ...state,
@@ -370,6 +263,9 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
         ui: {
           resourceUri: APP_URI,
         },
+        'ui/resourceUri': APP_URI,
+        'openai/outputTemplate': APP_URI,
+        'openai/widgetAccessible': true,
         'com.google.antigravity/ui': {
           entrypoints: [
             { type: 'aux_pane', title: 'Ordo' },
@@ -380,9 +276,19 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
     },
     async (args) => {
       const state = await buildUiStatePayload(store, args?.planId);
-      const summaryText = state.plan
-        ? `已打开 Ordo 工作台，当前方案: ${state.plan.planId} (${state.plan.targetDir}, 状态: ${state.plan.status})`
-        : `已打开 Ordo 工作台。当前已授权目录: ${state.settings.allowedDirs.join('、')}`;
+      const planArg = state.plan ? ` ${state.plan.planId}` : '';
+      const summaryText = isUiHost
+        ? state.plan
+          ? `已打开 Ordo 工作台，当前方案: ${state.plan.planId} (${state.plan.targetDir}, 状态: ${state.plan.status})`
+          : `已打开 Ordo 工作台。当前已授权目录: ${state.settings.allowedDirs.join('、')}`
+        : [
+            state.plan
+              ? `当前方案: ${state.plan.planId} (${state.plan.targetDir}, 状态: ${state.plan.status})`
+              : `当前已授权目录: ${state.settings.allowedDirs.join('、')}`,
+            `当前宿主不支持内嵌 MCP Apps 面板，请用户在终端运行以下任一命令：`,
+            `  - 浏览器打开 Bento 缩略图可视化工作台：ordo ui${planArg}`,
+            `  - 终端查看 Markdown 方案明细（适合 Pi / SSH）：ordo show${planArg}`,
+          ].join('\n');
 
       return {
         content: [{ type: 'text', text: summaryText }],
@@ -409,7 +315,7 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
       const settings = await store.getSettings();
       if (settings.requireUiApproval && !options.allowModelApply) {
         throw new Error(
-          `安全执行锁已开启（防提示词注入保护）：禁止模型直接执行文件移动或清理。请用户在 Ordo 面板点击「一键整理」，或在终端运行：ordo apply ${planId}（如需允许模型直接执行，可在面板「目录与安全」关闭执行锁或运行 ordo config --execution-lock off）。`,
+          `安全执行锁已开启（防提示词注入保护）：禁止模型直接执行文件移动或清理。请用户在 Ordo 面板点击「一键整理」，或在终端运行：ordo ui ${planId}（浏览器可视化审核）或 ordo apply ${planId}（直接确认执行）。`,
         );
       }
 
@@ -514,6 +420,7 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
       | { extensions?: Record<string, unknown> }
       | undefined;
     if (caps?.extensions?.['io.modelcontextprotocol/ui']) {
+      isUiHost = true;
       for (const tool of appTools) {
         tool.enable();
       }

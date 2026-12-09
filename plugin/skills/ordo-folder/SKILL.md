@@ -36,11 +36,15 @@ Call `propose_ordo_plan` with a clean, conservative **in-place** plan:
 - For noisy filenames (`noisy-name`), propose clear `YYYY-MM-DD_<主题>.<原扩展名>` names when snippets are available (in `strict` metadata-only mode, preserve filenames and organize cleanly by type/date/duplicates).
 - Mark exact duplicates (`duplicate`), empty files, or expired installers (`old-installer`) as `action: "trash"` (safe macOS Trash, 100% undoable).
 
-## 4. Human-in-the-Loop Execution Lock
+## 4. Human-in-the-Loop Execution Lock & Cross-Agent UI
 
 - By default, **Execution Lock** (`requireUiApproval: true`) is ON to prevent prompt-injection attacks: `apply_ordo_plan` cannot be triggered silently by the model.
-- In **AGY**, let the user review the Bento overview / thumbnails and click **「一键整理」** in the panel.
-- In **Pi / Codex / Claude Code**, show the `planId` and summary so the user can approve by running `ordo apply <planId>` (or disabling the lock via `ordo config --execution-lock off`).
+- In **AGY** (MCP Apps host), let the user review the embedded Bento overview / thumbnails and click **「一键整理」** directly in the panel.
+- In **Codex / Cursor / Claude Code / Pi** (standard MCP hosts without embedded MCP Apps UI), ALWAYS present a clean Markdown summary table (grouped by destination folder, trash items, and sensitive/kept items) AND explicitly give the user these ready-to-run commands:
+  - Visual Bento thumbnail workbench in local browser: `ordo ui <planId>`
+  - Full terminal Markdown breakdown (ideal for Pi / SSH): `ordo show <planId>`
+  - Direct terminal approval & execution: `ordo apply <planId>`
+  - Optional: disable execution lock via `ordo lock off` (or `ordo config --execution-lock off`).
 
 ## 5. Undo & Locate History
 

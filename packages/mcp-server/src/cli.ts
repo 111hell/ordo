@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyPlan, ensureMacHelperBuilt, OrdoStore, pickFolderNative, undoRun } from '@ordo/core';
+import { startLocalUiServer } from './localUi.js';
+import { renderPlanMarkdown, renderPlanTerminal } from './markdownPlan.js';
 import { startStdioServer } from './server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -142,7 +144,8 @@ async function runSetup(platform: string | undefined) {
 2. 在你的 MCP 配置中添加:
 ${JSON.stringify({ mcpServers: { ordo: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}
 3. 可选：将技能文件复制到 ~/.agents/skills/ordo-folder/SKILL.md:
-   mkdir -p ~/.agents/skills/ordo-folder && cp "${path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md')}" ~/.agents/skills/ordo-folder/SKILL.md`);
+   mkdir -p ~/.agents/skills/ordo-folder && cp "${path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md')}" ~/.agents/skills/ordo-folder/SKILL.md
+4. 方案审阅：纯终端直接运行 ordo show [planId] 查看 Markdown 明细；本地有浏览器时也可运行 ordo ui [planId] 打开 Bento 缩略图面板。`);
     return;
   }
 
@@ -154,19 +157,25 @@ command = ${JSON.stringify(stdLaunch.command)}
 args = ${JSON.stringify(stdLaunch.args)}
 
 2. 可选：复制技能指引到共享技能目录:
-   mkdir -p ~/.agents/skills/ordo-folder && cp "${path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md')}" ~/.agents/skills/ordo-folder/SKILL.md`);
+   mkdir -p ~/.agents/skills/ordo-folder && cp "${path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md')}" ~/.agents/skills/ordo-folder/SKILL.md
+
+3. 补齐可视化面板：Codex 生成方案后，在终端运行 ordo ui [planId] 即可在浏览器打开完整的 Bento 缩略图工作台（或 ordo show [planId] 看 Markdown 明细）。`);
     return;
   }
 
   if (target === 'claude' || target === 'claude-code') {
     console.log(`📦 Claude Code 接入命令:
-  claude mcp add ordo -- ${stdLaunch.displayCli}`);
+  claude mcp add ordo -- ${stdLaunch.displayCli}
+
+💡 方案生成后，运行 ordo ui [planId] 在浏览器打开 Bento 缩略图面板，或运行 ordo show [planId] 查看 Markdown 明细。`);
     return;
   }
 
   if (target === 'cursor') {
     console.log(`📦 Cursor 接入配置（添加到 ~/.cursor/mcp.json 或项目 .cursor/mcp.json）:
-${JSON.stringify({ mcpServers: { ordo: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}`);
+${JSON.stringify({ mcpServers: { ordo: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}
+
+💡 方案生成后，运行 ordo ui [planId] 在浏览器打开 Bento 缩略图面板，或运行 ordo show [planId] 查看 Markdown 明细。`);
     return;
   }
 
@@ -185,6 +194,8 @@ function printHelp() {
   ordo agy | claude | codex | pi | cursor    一键接入对应平台（兼容 npx -y @shirleythewe/ordo <平台>）
 
 常用命令:
+  ordo ui [planId] [--port <port>]           在本地浏览器打开 Bento 缩略图工作台（Codex/Cursor/Claude 通用）
+  ordo show [planId] [--all] [--md]          终端高颜值树形总览（--md 输出清爽 Markdown，适合 Pi / SSH）
   ordo policy                                查看授权目录白名单、隐私模式与执行锁
   ordo allow <目录 | --pick>                 授权新目录（--pick 呼出系统弹窗）
   ordo disallow <目录>                       撤销目录授权
@@ -224,6 +235,60 @@ async function runCli() {
   }
 
   const store = new OrdoStore(dataDir);
+
+  if (cmd === 'ui' || cmd === 'open') {
+    let planId: string | undefined;
+    let port: number | undefined;
+    let openBrowser = true;
+    for (let i = 1; i < positional.length; i++) {
+      const a = positional[i];
+      if (a === '--no-open') {
+        openBrowser = false;
+      } else if (a === '--port' && positional[i + 1]) {
+        port = Number(positional[++i]);
+      } else if (a.startsWith('--port=')) {
+        port = Number(a.slice('--port='.length));
+      } else if (!a.startsWith('-') && !planId) {
+        planId = a;
+      }
+    }
+    if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
+      throw new Error('无效端口号，请传入 0~65535 之间的整数');
+    }
+    const handle = await startLocalUiServer({ store, planId, port, openBrowser, uiHtmlPath });
+    console.log(`🍱 Ordo 本地可视化工作台已启动: ${handle.url}`);
+    console.log('   仅监听本机 127.0.0.1（带会话防伪令牌），按 Ctrl+C 退出。');
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void handle.close().finally(() => resolve());
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    });
+    return;
+  }
+
+  if (cmd === 'show' || cmd === 'md' || cmd === 'preview') {
+    let planId: string | undefined;
+    let showAll = false;
+    let asMarkdown = cmd === 'md';
+    for (let i = 1; i < positional.length; i++) {
+      const a = positional[i];
+      if (a === '--all' || a === '-a') {
+        showAll = true;
+      } else if (a === '--md' || a === '--markdown') {
+        asMarkdown = true;
+      } else if (!a.startsWith('-') && !planId) {
+        planId = a;
+      }
+    }
+    const plan = planId ? await store.getPlan(planId) : (await store.listPlans(1))[0] ?? null;
+    if (!plan) {
+      throw new Error(planId ? `找不到整理方案: ${planId}` : '当前还没有任何整理方案，请先让 Agent 扫描并生成方案。');
+    }
+    console.log(asMarkdown ? renderPlanMarkdown(plan, { showAll }) : renderPlanTerminal(plan, { showAll }));
+    return;
+  }
 
   if (cmd === 'strict' || cmd === 'standard') {
     const next = await store.updateSettings({ privacyMode: cmd });

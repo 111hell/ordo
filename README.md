@@ -94,11 +94,13 @@ flowchart LR
 Security policy and folder authorization can **never** be modified by an LLM — only by you in the UI or terminal:
 
 ```bash
+ordo ui [planId]                 # Open Bento thumbnail UI in browser (Codex/Cursor/Claude)
+ordo show [planId] [--all]       # Render Markdown plan tables in terminal (Pi / SSH)
 ordo policy                      # View allowed folders, privacy mode & execution lock
 ordo allow ~/Documents/Inbox     # Authorize a folder (or: ordo allow --pick)
 ordo strict                      # Switch privacy mode: strict (0 content) | standard
 ordo lock on                     # Toggle anti-prompt-injection execution lock: on | off
-ordo apply <planId>              # Approve & execute from terminal (headless agents)
+ordo apply <planId>              # Approve & execute from terminal
 ordo undo [runId]                # 100% rollback (restores moved & trashed files)
 ```
 

@@ -207,7 +207,20 @@ const LazyImg: React.FC<{
   );
 };
 
+interface LocalBridgeConfig {
+  token: string;
+  initialPlanId?: string | null;
+}
+
+declare global {
+  interface Window {
+    __ORDO_LOCAL_BRIDGE__?: LocalBridgeConfig;
+  }
+}
+
 export const App: React.FC = () => {
+  const localBridge = typeof window !== 'undefined' ? window.__ORDO_LOCAL_BRIDGE__ : undefined;
+  const isStandalone = Boolean(localBridge);
   const appRef = useRef<McpApp | null>(null);
   const thumbCacheRef = useRef<Map<string, string | null>>(new Map());
 
@@ -255,6 +268,27 @@ export const App: React.FC = () => {
   }, []);
 
   const callTool = useCallback(async (name: string, args: Record<string, unknown> = {}) => {
+    const bridge = typeof window !== 'undefined' ? window.__ORDO_LOCAL_BRIDGE__ : undefined;
+    if (bridge) {
+      const resp = await fetch('/api/tool', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Ordo-Token': bridge.token,
+        },
+        body: JSON.stringify({ name, args }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        structuredContent?: Record<string, unknown>;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || `请求失败 (${resp.status})`);
+      }
+      return data.structuredContent ?? {};
+    }
+
     const app = appRef.current;
     if (!app) throw new Error('未连接到宿主应用');
     const res = await app.callServerTool({ name, arguments: args });
@@ -268,7 +302,29 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const app = new McpApp({ name: 'Ordo', version: '0.3.0' }, {});
+    const bridge = typeof window !== 'undefined' ? window.__ORDO_LOCAL_BRIDGE__ : undefined;
+    if (bridge) {
+      document.body.classList.add('standalone-browser');
+      let alive = true;
+      setConnected(true);
+      setCanMessage(false);
+      callTool('app_get_state', bridge.initialPlanId ? { planId: bridge.initialPlanId } : {})
+        .then((state) => {
+          if (alive) ingestPayload(state);
+        })
+        .catch((err) => {
+          if (alive) {
+            setBanner({ tone: 'error', text: err instanceof Error ? err.message : '加载工作台状态失败' });
+            setLoading(false);
+          }
+        });
+      return () => {
+        alive = false;
+        document.body.classList.remove('standalone-browser');
+      };
+    }
+
+    const app = new McpApp({ name: 'Ordo', version: '0.3.1' }, {});
     appRef.current = app;
 
     app.ontoolinput = () => setLoading(true);
@@ -493,18 +549,33 @@ export const App: React.FC = () => {
 
   const triggerQuickScan = useCallback(
     async (folder: string, nextOffset?: number | null) => {
-      const app = appRef.current;
-      if (!app || !canMessage) return;
       const msg =
         typeof nextOffset === 'number' && nextOffset > 0
           ? `请用 Ordo 继续扫描 ${folder} 的下一批文件（offset=${nextOffset}）并给出原地整理方案。`
           : `请用 Ordo 扫描 ${folder} 并给出原地整理和重命名方案。`;
+      if (isStandalone) {
+        try {
+          await navigator.clipboard?.writeText(msg);
+          setBanner({
+            tone: 'success',
+            text: `已复制扫描指令，直接粘贴到 Codex / Cursor / Claude Code / Pi 对话框即可：「${msg}」`,
+          });
+        } catch {
+          setBanner({
+            tone: 'success',
+            text: `请在 Agent 对话框发送：「${msg}」`,
+          });
+        }
+        return;
+      }
+      const app = appRef.current;
+      if (!app || !canMessage) return;
       await app.sendMessage({
         role: 'user',
         content: [{ type: 'text', text: msg }],
       });
     },
-    [canMessage],
+    [canMessage, isStandalone],
   );
 
   const handlePickFolder = useCallback(async () => {
@@ -730,7 +801,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <header className="header">
         <div className="brand-row">
-          <div className="brand-icon">T</div>
+          <div className="brand-icon">O</div>
           <span className="brand-title">Ordo</span>
           {plan && (
             <span className="path-badge" title={plan.targetDir}>
@@ -788,13 +859,13 @@ export const App: React.FC = () => {
               <div className="empty-state">
                 <div style={{ fontWeight: 650, fontSize: 15 }}>还没有待确认的整理方案</div>
                 <div style={{ color: 'var(--text-2)', maxWidth: 400 }}>
-                  让 Agent 扫描你的 Mac 目录，即可在这里一屏鸟瞰所有归类去向与缩略图。
+                  让 Agent 扫描你的本地目录，即可在这里一屏鸟瞰所有归类去向与缩略图。
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
-                  {canMessage &&
+                  {(canMessage || isStandalone) &&
                     (settings?.allowedDirs ?? ['~/Downloads', '~/Desktop']).map((dir) => (
                       <button key={dir} className="primary-btn" onClick={() => triggerQuickScan(shortenHome(dir))}>
-                        扫描 {shortenHome(dir)}
+                        {isStandalone ? `复制指令 · ${shortenHome(dir)}` : `扫描 ${shortenHome(dir)}`}
                       </button>
                     ))}
                   <button className="ghost-btn" onClick={() => setTab('settings')}>
@@ -820,7 +891,7 @@ export const App: React.FC = () => {
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {plan.batchMeta?.hasMore && canMessage && (
+                      {plan.batchMeta?.hasMore && (canMessage || isStandalone) && (
                         <button
                           className="ghost-btn"
                           onClick={() =>
@@ -830,7 +901,9 @@ export const App: React.FC = () => {
                             )
                           }
                         >
-                          还有 {plan.batchMeta.remainingFiles} 项 · 扫下一批 →
+                          {isStandalone
+                            ? `复制下一批指令（余 ${plan.batchMeta.remainingFiles} 项）`
+                            : `还有 ${plan.batchMeta.remainingFiles} 项 · 扫下一批 →`}
                         </button>
                       )}
                       {recentPlans.length > 1 && (
@@ -1335,9 +1408,9 @@ export const App: React.FC = () => {
                       {shortenHome(dir)}
                     </span>
                     <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                      {canMessage && (
+                      {(canMessage || isStandalone) && (
                         <button className="ghost-btn" onClick={() => triggerQuickScan(shortenHome(dir))}>
-                          扫描整理
+                          {isStandalone ? '复制扫描指令' : '扫描整理'}
                         </button>
                       )}
                       <button
