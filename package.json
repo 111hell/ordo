@@ -1,0 +1,60 @@
+{
+  "name": "tidyplace",
+  "version": "0.2.0",
+  "description": "Local-first cross-platform AI file organizer for AGY, Pi, Codex, Claude Code, and Cursor with privacy guard, offline OCR, Bento preview UI, and 100% transactional undo.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "tidyplace": "dist/cli.mjs"
+  },
+  "files": [
+    "dist/cli.mjs",
+    "dist/ui.html",
+    "native/mac-helper.swift",
+    "native/win-helper.ps1",
+    "plugin/plugin.json",
+    "plugin/assets/logo.svg",
+    "plugin/skills/",
+    "scripts/build-native.mjs",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/111hell/tidyplace.git"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-app",
+    "antigravity",
+    "codex",
+    "claude-code",
+    "pi-coding-agent",
+    "file-organizer",
+    "ocr",
+    "privacy"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/build-native.mjs",
+    "build:native": "node scripts/build-native.mjs",
+    "build:core": "pnpm --filter @tidyplace/core build",
+    "build:ui": "pnpm --filter @tidyplace/ui build",
+    "build:server": "pnpm --filter @tidyplace/mcp-server build",
+    "build:dist": "node scripts/bundle-dist.mjs",
+    "build": "pnpm run build:native && pnpm run build:core && pnpm run build:ui && pnpm run build:server && pnpm run build:dist",
+    "prepublishOnly": "pnpm run build",
+    "test:e2e": "node packages/mcp-server/test/verify-e2e.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "unpdf": "^3.0.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.4"
+  }
+}

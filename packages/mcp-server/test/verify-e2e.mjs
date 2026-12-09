@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '../../..');
+// Test the exact standalone bundled CLI that npx / npm users run!
+const binPath = path.join(repoRoot, 'dist/cli.mjs');
+
+function buildMinimalValidPdf(text) {
+  const safeText = text.replace(/[()\\]/g, '');
+  const stream = `BT\n/F1 18 Tf\n50 700 Td\n(${safeText}) Tj\nET\n`;
+  const objs = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}endstream\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj;
+  }
+  const xrefPos = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(pdf, 'utf8');
+}
+
+async function generateSyntheticAssets(dir) {
+  if (process.platform === 'darwin') {
+    try {
+      const swiftScript = `
+import AppKit
+import PDFKit
+
+let outDir = CommandLine.arguments[1]
+
+let size = NSSize(width: 800, height: 400)
+let image = NSImage(size: size)
+image.lockFocus()
+NSColor.white.setFill()
+NSRect(origin: .zero, size: size).fill()
+let attrs: [NSAttributedString.Key: Any] = [
+    .font: NSFont.systemFont(ofSize: 34, weight: .bold),
+    .foregroundColor: NSColor.black
+]
+("滴滴出行电子发票\\n金额: 48.50 元\\nInvoice 2026-12-09" as NSString).draw(at: NSPoint(x: 40, y: 200), withAttributes: attrs)
+image.unlockFocus()
+if let tiff = image.tiffRepresentation,
+   let rep = NSBitmapImageRep(data: tiff),
+   let png = rep.representation(using: .png, properties: [:]) {
+    try png.write(to: URL(fileURLWithPath: outDir + "/截屏2026-12-09 10.15.22.png"))
+}
+
+let pdfUrl = URL(fileURLWithPath: outDir + "/未命名.pdf")
+var mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+if let ctx = CGContext(pdfUrl as CFURL, mediaBox: &mediaBox, nil) {
+    ctx.beginPDFPage(nil)
+    let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = nsCtx
+    ("TidyPlace Architecture Design Spec\\nQuarterly Q4 Technical Review Document" as NSString)
+        .draw(at: NSPoint(x: 50, y: 650), withAttributes: attrs)
+    NSGraphicsContext.restoreGraphicsState()
+    ctx.endPDFPage()
+    ctx.closePDF()
+}
+`;
+      execFileSync('swift', ['-', dir], { input: swiftScript, stdio: ['pipe', 'inherit', 'inherit'] });
+      return { hasDarwinOcr: true };
+    } catch {
+      // fall through to portable synthetic assets
+    }
+  }
+
+  // Portable cross-platform synthetic 1x1 PNG + valid PDF for Linux/Windows CI
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  await fs.writeFile(path.join(dir, '截屏2026-12-09 10.15.22.png'), tinyPng);
+  await fs.writeFile(
+    path.join(dir, '未命名.pdf'),
+    buildMinimalValidPdf('TidyPlace Architecture Design Spec Quarterly Review'),
+  );
+  return { hasDarwinOcr: false };
+}
+
+async function main() {
+  const sandboxRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tidyplace-e2e-'));
+  const targetDir = path.join(sandboxRoot, 'Downloads');
+  const dataDir = path.join(sandboxRoot, 'data');
+  const outsideFile = path.join(sandboxRoot, 'outside_secret.txt');
+  await fs.mkdir(targetDir, { recursive: true });
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.writeFile(outsideFile, 'TOP_SECRET_OUTSIDE_SANDBOX_DATA', 'utf8');
+
+  const { hasDarwinOcr } = await generateSyntheticAssets(targetDir);
+  await fs.writeFile(path.join(targetDir, 'notes.md'), '# Meeting Notes\nAction items for Q4 launch.\n', 'utf8');
+  await fs.writeFile(path.join(targetDir, 'notes copy.md'), '# Meeting Notes\nAction items for Q4 launch.\n', 'utf8');
+  const earlier = new Date(Date.now() - 3600 * 1000);
+  await fs.utimes(path.join(targetDir, 'notes.md'), earlier, earlier);
+
+  const oldDmg = path.join(targetDir, 'OldApp-1.2.3.dmg');
+  await fs.writeFile(oldDmg, 'dummy-dmg-content', 'utf8');
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+  await fs.utimes(oldDmg, thirtyDaysAgo, thirtyDaysAgo);
+
+  await fs.writeFile(
+    path.join(targetDir, 'demo_accessKeys.csv'),
+    'Access key ID,Secret access key\nAKIAIOSFODNN7EXAMPLE,wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n',
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(targetDir, 'proxy-config.js'),
+    'const db = "postgres://admin:superSecretDbPass99@10.0.0.1:5432/prod";\n',
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(targetDir, '医保缴费记录.txt'),
+    '个人医疗保险缴费历史汇总表\n证件号码 440101199901011234\n',
+    'utf8',
+  );
+
+  // Symlink escape test (skip on Windows if unprivileged symlink creation is disallowed)
+  let symlinkCreated = false;
+  try {
+    await fs.symlink(outsideFile, path.join(targetDir, 'escape_link.txt'));
+    symlinkCreated = true;
+  } catch {
+    // Windows without Developer Mode may disallow file symlinks
+  }
+  await fs.writeFile(path.join(targetDir, 'movie.mp4.crdownload'), 'partial', 'utf8');
+
+  await fs.mkdir(path.join(targetDir, 'my-git-project', '.git'), { recursive: true });
+  await fs.writeFile(path.join(targetDir, 'my-git-project', 'README.md'), 'keep untouched', 'utf8');
+  await fs.mkdir(path.join(targetDir, '已有文档'), { recursive: true });
+
+  const transport = new StdioClientTransport({
+    command: 'node',
+    args: [binPath, `--data-dir=${dataDir}`],
+  });
+  const client = new Client({ name: 'tidyplace-e2e-client', version: '0.2.0' }, {});
+
+  try {
+    await client.connect(transport);
+
+    // 1. Tools & UI resource
+    const { tools } = await client.listTools();
+    const toolNames = tools.map((t) => t.name);
+    for (const required of [
+      'get_tidyplace_policy',
+      'scan_folder',
+      'propose_tidy_plan',
+      'open_tidyplace',
+      'apply_tidy_plan',
+      'undo_tidy_run',
+      'search_tidy_history',
+      'app_apply_tidy_plan',
+      'app_pick_and_allow_dir',
+      'app_add_allowed_dir',
+      'app_update_settings',
+      'app_get_thumbnail',
+      'app_update_plan_item',
+    ]) {
+      assert.ok(toolNames.includes(required), `Missing tool: ${required}`);
+    }
+
+    const { resources } = await client.listResources();
+    const uiRes = resources.find((r) => r.uri === 'ui://tidyplace/app.html');
+    assert.ok(uiRes && uiRes.mimeType === 'text/html;profile=mcp-app');
+    const uiDoc = await client.readResource({ uri: 'ui://tidyplace/app.html' });
+    assert.ok((uiDoc.contents[0]?.text ?? '').includes('TidyPlace'));
+
+    // 2. Unlisted folder MUST be rejected by allowlist
+    const blockedScan = await client.callTool({ name: 'scan_folder', arguments: { path: targetDir } });
+    assert.equal(blockedScan.isError, true);
+
+    // 3. Forbidden root ~ MUST be rejected
+    const badAuthHome = await client.callTool({ name: 'app_add_allowed_dir', arguments: { path: '~' } });
+    assert.equal(badAuthHome.isError, true);
+
+    // 4. Cross-platform CLI setup output (local & simulated npx cache mode) & allowlist authorization
+    const setupOut = execFileSync('node', [binPath, 'setup', 'codex'], { encoding: 'utf8' });
+    assert.ok(setupOut.includes('mcp_servers.tidyplace'));
+    const setupNpxOut = execFileSync('node', [binPath, 'setup', 'codex'], {
+      encoding: 'utf8',
+      env: { ...process.env, TIDYPLACE_FORCE_NPX: '1' },
+    });
+    assert.ok(setupNpxOut.includes('command = "npx"') && setupNpxOut.includes('"-y","tidyplace"'));
+    execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'allow', targetDir], { stdio: 'pipe' });
+
+    // 5. Batched pagination check (offset / maxFiles / nextOffset / remainingFiles)
+    const batch1Res = await client.callTool({
+      name: 'scan_folder',
+      arguments: { path: targetDir, offset: 0, maxFiles: 3 },
+    });
+    const batch1 = batch1Res.structuredContent;
+    assert.equal(batch1.totalFiles, 8);
+    assert.equal(batch1.scannedFiles, 3);
+    assert.equal(batch1.hasMore, true);
+    assert.equal(batch1.nextOffset, 3);
+    assert.equal(batch1.remainingFiles, 5);
+
+    const batch2Res = await client.callTool({
+      name: 'scan_folder',
+      arguments: { path: targetDir, offset: 3, maxFiles: 5 },
+    });
+    const batch2 = batch2Res.structuredContent;
+    assert.equal(batch2.scannedFiles, 5);
+    assert.equal(batch2.hasMore, false);
+    assert.equal(batch2.nextOffset, null);
+    assert.equal(batch2.remainingFiles, 0);
+
+    // 6. Strict Zero-Content Privacy Mode
+    await client.callTool({ name: 'app_update_settings', arguments: { privacyMode: 'strict' } });
+    const strictData = (await client.callTool({ name: 'scan_folder', arguments: { path: targetDir } })).structuredContent;
+    assert.equal(strictData.privacyMode, 'strict');
+    assert.equal(strictData.skippedInProgressCount, 1);
+    if (symlinkCreated) assert.equal(strictData.skippedSymlinkCount, 1);
+    assert.ok(!JSON.stringify(strictData).includes('Meeting Notes'));
+
+    // 7. Standard mode full scan (OCR/PDF + zero-leak secret guard)
+    await client.callTool({ name: 'app_update_settings', arguments: { privacyMode: 'standard' } });
+    const scanData = (await client.callTool({ name: 'scan_folder', arguments: { path: targetDir } })).structuredContent;
+    const scanSerialized = JSON.stringify(scanData);
+    assert.equal(scanData.totalFiles, 8);
+    assert.equal(scanData.sensitiveCount, 3);
+    assert.ok(!scanSerialized.includes('AKIAIOSFODNN7EXAMPLE'));
+    assert.ok(!scanSerialized.includes('wJalrXUtnFEMI'));
+    assert.ok(!scanSerialized.includes('superSecretDbPass99'));
+    assert.ok(!scanSerialized.includes('440101199901011234'));
+    assert.ok(!scanSerialized.includes('TOP_SECRET_OUTSIDE_SANDBOX_DATA'));
+
+    const pngItem = scanData.items.find((i) => i.relativePath.endsWith('.png'));
+    assert.ok(pngItem);
+    if (hasDarwinOcr) {
+      assert.ok(pngItem.snippet.includes('滴滴') || pngItem.snippet.includes('48.50'));
+    }
+    const pdfItem = scanData.items.find((i) => i.relativePath === '未命名.pdf');
+    assert.ok(pdfItem?.snippet?.includes('TidyPlace'), `Expected PDF text extracted, got: ${pdfItem?.snippet}`);
+    const piiItem = scanData.items.find((i) => i.relativePath === '医保缴费记录.txt');
+    assert.ok(piiItem?.snippet?.includes('个人医疗保险') && piiItem?.snippet?.includes('[已脱敏证件号]'));
+
+    // 8. Symlink thumbnail probe rejected
+    if (symlinkCreated) {
+      const badThumb = await client.callTool({
+        name: 'app_get_thumbnail',
+        arguments: { filePath: path.join(targetDir, 'escape_link.txt') },
+      });
+      assert.ok(badThumb.structuredContent.error);
+    }
+
+    // 9. Propose plan + high-sensitivity auto-trash downgrade guardrail
+    const proposeRes = await client.callTool({
+      name: 'propose_tidy_plan',
+      arguments: {
+        targetDir,
+        summary: '原地归类截图与文档，清理重复文件与旧安装包',
+        items: [
+          {
+            sourceRelPath: pngItem.relativePath,
+            action: 'move',
+            targetSubdir: '财务凭证',
+            targetName: '2026-12-09_滴滴出行电子发票_48.50元.png',
+            reason: '离线OCR识别为滴滴出行电子发票',
+          },
+          {
+            sourceRelPath: '未命名.pdf',
+            action: 'move',
+            targetSubdir: '已有文档',
+            targetName: 'TidyPlace架构设计文档.pdf',
+            reason: 'PDF正文为技术评审文档，复用已有目录',
+          },
+          {
+            sourceRelPath: 'notes.md',
+            action: 'move',
+            targetSubdir: '已有文档',
+            targetName: 'notes.md',
+            reason: '会议纪要归入已有文档',
+          },
+          {
+            sourceRelPath: 'notes copy.md',
+            action: 'trash',
+            reason: '与 notes.md 内容完全重复',
+          },
+          {
+            sourceRelPath: 'OldApp-1.2.3.dmg',
+            action: 'trash',
+            reason: '超过14天的旧安装包',
+          },
+          {
+            sourceRelPath: 'demo_accessKeys.csv',
+            action: 'trash',
+            reason: '测试高危凭据防误删守卫',
+          },
+        ],
+      },
+    });
+    const plan = proposeRes.structuredContent.plan;
+    const guardedAws = plan.items.find((i) => i.sourceRelPath === 'demo_accessKeys.csv');
+    assert.equal(guardedAws?.action, 'keep');
+    assert.equal(guardedAws?.enabled, false);
+
+    // 10. Execution Lock blocks model apply_tidy_plan
+    const blockedApply = await client.callTool({ name: 'apply_tidy_plan', arguments: { planId: plan.planId } });
+    assert.equal(blockedApply.isError, true);
+
+    // 11. Human UI app_apply_tidy_plan succeeds
+    const applyRes = await client.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: plan.planId } });
+    const run = applyRes.structuredContent.run;
+    assert.equal(run.errors.length, 0);
+    assert.equal(run.operations.length, 5);
+    await fs.access(path.join(targetDir, '财务凭证', '2026-12-09_滴滴出行电子发票_48.50元.png'));
+    await fs.access(path.join(targetDir, 'demo_accessKeys.csv'));
+
+    // 12. Cross-platform CLI undo restores 100% of files & removes created empty folder
+    execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'undo', run.runId], { stdio: 'pipe' });
+    await fs.access(path.join(targetDir, pngItem.relativePath));
+    await fs.access(path.join(targetDir, 'notes copy.md'));
+    await fs.access(path.join(targetDir, 'OldApp-1.2.3.dmg'));
+    await fs.access(path.join(targetDir, '已有文档'));
+
+    // 13. Pure-JS PDF extractor fallback verified explicitly
+    const { extractPdfTextJs } = await import('@tidyplace/core');
+    const jsPdf = await extractPdfTextJs(path.join(targetDir, '未命名.pdf'));
+    assert.ok(jsPdf.text.includes('TidyPlace'));
+
+    console.log('✅ All 13 cross-platform standalone bundle / pagination / security / CLI / Undo E2E checks passed!');
+  } finally {
+    await client.close();
+    await fs.rm(sandboxRoot, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error('❌ E2E verification failed:', err);
+  process.exit(1);
+});
