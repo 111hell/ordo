@@ -70,7 +70,7 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
   let isUiHost = Boolean(options.enableAppTools);
   const server = new McpServer({
     name: 'ordo',
-    version: '0.3.1',
+    version: '0.3.2',
   });
 
   // 1. MCP App UI Resource
@@ -139,7 +139,12 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
         offset: z.number().int().min(0).optional().describe('分批扫描起始偏移量（默认 0；上批返回 nextOffset 时可传入继续扫下一批）'),
         maxFiles: z.number().int().min(1).max(300).optional().describe('单批最多扫描文件数，默认 100'),
         sortBy: z.enum(['mtime', 'size', 'name']).optional().describe('排序方式：mtime=最新优先（默认），size=大文件优先，name=按文件名'),
-        enableOcr: z.boolean().optional().describe('是否启用本地离线 OCR 与 PDF 提取（strict 模式下自动禁用），默认 true'),
+        enableOcr: z
+          .boolean()
+          .optional()
+          .describe(
+            '是否启用本地离线 OCR 与 PDF 提取（strict 模式下自动禁用），默认 true。标准模式下不要为了图省事设为 false；文件多时请保持 true 并用 offset/maxFiles 分批扫描，确保截屏与图片能按内容精准分类和重命名。',
+          ),
         maxOcrFiles: z.number().int().min(0).max(200).optional().describe('单批最多进行 OCR/PDF 提取的文件数，默认 50'),
       },
     },
@@ -208,7 +213,7 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
     {
       title: '提交原地整理方案并打开可视化面板',
       description:
-        '提交一份原地整理与重命名方案（只在已授权目标目录内部建少量清晰子目录或规范重命名，清理项仅移入废纸篓）。提交后在 AGY 中打开可视化面板，在无界面 Agent 中返回 planId 供用户确认。',
+        '提交一份彻底且清晰的原地整理与重命名方案（只在已授权目标目录内部整理，清理项仅移入安全废纸篓并支持 100% 撤回）。核心规则：(1) 根目录清零原则：仅 sensitive=true 的高危凭据文件默认 keep，所有普通文件（简历、文档、日志、SQL、压缩包、图片等）均应归入语义目录，优先复用 existingSubdirs，不要把可归类文件偷懒标 keep；(2) 禁止创建「待分类图片」「未分类」「其他」「杂项」等大垃圾桶目录，应结合 OCR 摘要细分目录并规范命名；(3) 凡 hints 含 duplicate（SHA-256 完全重复副本）、空文件或 old-installer，设为 action="trash" 且 enabled=true（不要默认取消勾选）。',
       inputSchema: {
         targetDir: z.string().describe('已授权的目标目录路径'),
         summary: z.string().describe('一句简洁的中文整理说明'),
@@ -216,11 +221,25 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
           .array(
             z.object({
               sourceRelPath: z.string().describe('目标目录内的相对文件名'),
-              action: z.enum(['move', 'trash', 'keep']).describe('move=归类/重命名，trash=移入废纸篓，keep=保持不动'),
-              targetSubdir: z.string().optional().describe('action=move 时的目标子目录（相对于 targetDir，留空表示原地重命名）'),
+              action: z
+                .enum(['move', 'trash', 'keep'])
+                .describe(
+                  'move=归类/重命名（所有普通非重复文件）；trash=安全移入废纸篓（duplicate 重复副本、old-installer、空文件，100% 可撤回）；keep=仅用于高危敏感文件或用户明确要求留在根目录的文件',
+                ),
+              targetSubdir: z
+                .string()
+                .optional()
+                .describe(
+                  'action=move 时的目标子目录（相对于 targetDir，优先复用 existingSubdirs，避免新建「待分类/其他/杂项」等笼统目录）',
+                ),
               targetName: z.string().optional().describe('action=move 时的建议新文件名（保留原扩展名）'),
               reason: z.string().describe('简短中文依据'),
-              enabled: z.boolean().optional().describe('默认是否勾选执行'),
+              enabled: z
+                .boolean()
+                .optional()
+                .describe(
+                  '默认是否勾选执行：move 与 trash（含 duplicate 重复副本、old-installer）默认必须为 true（或省略），仅 keep / 高危敏感项为 false',
+                ),
             }),
           )
           .min(1)

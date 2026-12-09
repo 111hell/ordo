@@ -324,7 +324,7 @@ export const App: React.FC = () => {
       };
     }
 
-    const app = new McpApp({ name: 'Ordo', version: '0.3.1' }, {});
+    const app = new McpApp({ name: 'Ordo', version: '0.3.2' }, {});
     appRef.current = app;
 
     app.ontoolinput = () => setLoading(true);
