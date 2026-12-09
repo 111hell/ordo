@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="./plugin/assets/logo.svg" width="76" height="76" alt="TidyPlace logo" />
+<img src="./plugin/assets/logo.svg" width="76" height="76" alt="Ordo logo" />
 
-<h1>TidyPlace</h1>
+<h1>Ordo</h1>
 
 <p><strong>本地优先、防泄密、可 100% 撤回的跨平台 AI 文件整理插件。</strong><br/>
-3 秒把混乱的 <code>~/Downloads</code> 整理成清晰目录 —— 无需额外 API Key、敏感密钥 0 字节出本机、随时一键反悔。</p>
+<em>Ordo ab Chao（于混沌中生秩序）</em>—— 3 秒把混乱的 <code>~/Downloads</code> 整理成清晰目录，无需额外 API Key、敏感密钥 0 字节出本机、随时一键反悔。</p>
 
 <p>
-  <a href="https://github.com/111hell/tidyplace/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/111hell/tidyplace/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
-  <a href="https://www.npmjs.com/package/tidyplace"><img src="https://img.shields.io/npm/v/tidyplace?style=flat-square&color=2563EB" alt="npm" /></a>
+  <a href="https://github.com/111hell/ordo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/111hell/ordo/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/@shirleythewe/ordo"><img src="https://img.shields.io/npm/v/%40shirleythewe%2Fordo?style=flat-square&color=2563EB" alt="npm" /></a>
   <img src="https://img.shields.io/badge/OS-macOS%20%7C%20Windows%20%7C%20Linux-0f172a?style=flat-square" alt="OS" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -22,13 +22,13 @@
 
 <br/>
 
-<img src="./docs/preview-zh.png" width="920" alt="TidyPlace Bento 鸟瞰预览界面" />
+<img src="./docs/preview-zh.png" width="920" alt="Ordo Bento 鸟瞰预览界面" />
 
 </div>
 
 <br/>
 
-## 为什么是 TidyPlace
+## 为什么是 Ordo
 
 <table>
   <tr>
@@ -57,21 +57,21 @@
 
 ## 快速开始
 
-全局装一次即可随手敲 `tidy` *（也可免安装直接跑 `npx -y tidyplace <平台>`）*：
+全局装一次即可随手敲 `ordo` *（也可免安装直接跑 `npx -y @shirleythewe/ordo <平台>`）*：
 
 ```bash
-npm i -g tidyplace
+npm i -g @shirleythewe/ordo
 
-tidy agy      # Antigravity（自动安装 Bento 可视化面板与技能）
-tidy claude   # Claude Code
-tidy codex    # OpenAI Codex
-tidy pi       # Pi Coding Agent
-tidy cursor   # Cursor
+ordo agy      # Antigravity（自动安装 Bento 可视化面板与技能）
+ordo claude   # Claude Code
+ordo codex    # OpenAI Codex
+ordo pi       # Pi Coding Agent
+ordo cursor   # Cursor
 ```
 
 接入后直接对你的 Agent 说一句：
 
-> **「用 TidyPlace 扫描 `~/Downloads`，先给我原地整理方案。」**
+> **「用 Ordo 扫描 `~/Downloads`，先给我原地整理方案。」**
 
 <br/>
 
@@ -94,12 +94,12 @@ flowchart LR
 安全策略与目录授权**永远不能被大模型修改**，仅能由你在面板或终端操作：
 
 ```bash
-tidy policy                      # 查看已授权目录、隐私模式与执行锁
-tidy allow ~/Documents/杂物      # 授权新目录（或 tidy allow --pick 呼出系统弹窗）
-tidy strict                      # 秒切隐私模式：strict（零正文）| standard（脱敏）
-tidy lock on                     # 防提示词注入执行锁：on | off
-tidy apply <planId>              # 无界面 Agent 终端确认执行
-tidy undo [runId]                # 100% 一键原路撤回（含还原废纸篓）
+ordo policy                      # 查看已授权目录、隐私模式与执行锁
+ordo allow ~/Documents/杂物      # 授权新目录（或 ordo allow --pick 呼出系统弹窗）
+ordo strict                      # 秒切隐私模式：strict（零正文）| standard（脱敏）
+ordo lock on                     # 防提示词注入执行锁：on | off
+ordo apply <planId>              # 无界面 Agent 终端确认执行
+ordo undo [runId]                # 100% 一键原路撤回（含还原废纸篓）
 ```
 
 <br/>
@@ -116,7 +116,7 @@ tidy undo [runId]                # 100% 一键原路撤回（含还原废纸篓�
 <summary><strong>源码构建与红队 E2E 测试</strong></summary>
 
 ```bash
-git clone https://github.com/111hell/tidyplace.git && cd tidyplace
+git clone https://github.com/111hell/ordo.git && cd ordo
 pnpm install && pnpm run build && npm link
 pnpm run test:e2e
 ```

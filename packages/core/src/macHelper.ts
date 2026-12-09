@@ -67,16 +67,16 @@ export async function ensureMacHelperBuilt(): Promise<string | null> {
 
   const srcFile = resolveMacSwiftSource();
   const srcHash = srcFile ? await computeSourceHash(srcFile) : null;
-  const cacheDir = path.join(os.homedir(), '.tidyplace', 'bin');
-  const cachedBin = path.join(cacheDir, srcHash ? `tidyplace-mac-helper-${srcHash}` : 'tidyplace-mac-helper');
+  const cacheDir = path.join(os.homedir(), '.ordo', 'bin');
+  const cachedBin = path.join(cacheDir, srcHash ? `ordo-mac-helper-${srcHash}` : 'ordo-mac-helper');
 
   // Prefer explicit/repo prebuilt binaries (when up-to-date) or content-hashed cache
   const prebuiltCandidates = [
-    process.env.TIDYPLACE_HELPER_BIN,
-    path.resolve(__dirname, '../native/bin/tidyplace-mac-helper'),
-    path.resolve(__dirname, '../../../native/bin/tidyplace-mac-helper'),
-    path.resolve(__dirname, '../../native/bin/tidyplace-mac-helper'),
-    path.resolve(process.cwd(), 'native/bin/tidyplace-mac-helper'),
+    process.env.ORDO_HELPER_BIN,
+    path.resolve(__dirname, '../native/bin/ordo-mac-helper'),
+    path.resolve(__dirname, '../../../native/bin/ordo-mac-helper'),
+    path.resolve(__dirname, '../../native/bin/ordo-mac-helper'),
+    path.resolve(process.cwd(), 'native/bin/ordo-mac-helper'),
   ].filter((p): p is string => Boolean(p));
 
   try {
@@ -109,11 +109,11 @@ export async function ensureMacHelperBuilt(): Promise<string | null> {
   if (!srcFile) return null;
   if (lazyBuildPromise) return lazyBuildPromise;
 
-  // Non-blocking lazy compilation into ~/.tidyplace/bin/tidyplace-mac-helper-<sha256>
+  // Non-blocking lazy compilation into ~/.ordo/bin/ordo-mac-helper-<sha256>
   lazyBuildPromise = (async () => {
     try {
       await fs.promises.mkdir(cacheDir, { recursive: true, mode: 0o700 });
-      const tmpBin = path.join(cacheDir, `tidyplace-mac-helper.${crypto.randomBytes(3).toString('hex')}.tmp`);
+      const tmpBin = path.join(cacheDir, `ordo-mac-helper.${crypto.randomBytes(3).toString('hex')}.tmp`);
       await execFileAsync(
         'swiftc',
         [
@@ -150,7 +150,7 @@ export async function resolveMacHelperPath(): Promise<string | null> {
 function resolveWinHelperPath(): string | null {
   if (process.platform !== 'win32') return null;
   const candidates = [
-    process.env.TIDYPLACE_WIN_HELPER,
+    process.env.ORDO_WIN_HELPER,
     path.resolve(__dirname, '../native/win-helper.ps1'),
     path.resolve(__dirname, '../../../native/win-helper.ps1'),
     path.resolve(__dirname, '../../native/win-helper.ps1'),
@@ -182,7 +182,7 @@ function runHelperWithStdin(
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
-      reject(new Error(`tidyplace-mac-helper ${subcommand} timed out after ${timeoutMs}ms`));
+      reject(new Error(`ordo-mac-helper ${subcommand} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
     child.stdout.setEncoding('utf8');
@@ -202,7 +202,7 @@ function runHelperWithStdin(
       if (code === 0) {
         resolve(stdout);
       } else {
-        reject(new Error(`tidyplace-mac-helper ${subcommand} exited ${code}: ${stderr.trim()}`));
+        reject(new Error(`ordo-mac-helper ${subcommand} exited ${code}: ${stderr.trim()}`));
       }
     });
 
@@ -488,7 +488,7 @@ export async function pickFolderNative(): Promise<string | null> {
     if (process.platform === 'darwin') {
       const { stdout } = await execFileAsync(
         'osascript',
-        ['-e', 'POSIX path of (choose folder with prompt "选择要授权给 TidyPlace 整理的文件夹")'],
+        ['-e', 'POSIX path of (choose folder with prompt "选择要授权给 Ordo 整理的文件夹")'],
         { timeout: 120000 },
       );
       const picked = stdout.trim().replace(/\/+$/, '');
@@ -509,7 +509,7 @@ export async function pickFolderNative(): Promise<string | null> {
       try {
         const { stdout } = await execFileAsync(
           'zenity',
-          ['--file-selection', '--directory', '--title=选择要授权给 TidyPlace 整理的文件夹'],
+          ['--file-selection', '--directory', '--title=选择要授权给 Ordo 整理的文件夹'],
           { timeout: 120000 },
         );
         const picked = stdout.trim().replace(/\/+$/, '');

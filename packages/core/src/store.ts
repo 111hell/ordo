@@ -3,9 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { assertSafeTargetDirBase, expandUserPath, getDefaultAllowedDirs } from './guard.js';
-import type { ArchiveIndexEntry, PrivacyMode, RunRecord, ScanResult, TidyPlan, TidySettings } from './types.js';
+import type { ArchiveIndexEntry, PrivacyMode, RunRecord, ScanResult, OrdoPlan, OrdoSettings } from './types.js';
 
-export class TidyStore {
+export class OrdoStore {
   readonly dataDir: string;
   private readonly scansDir: string;
   private readonly plansDir: string;
@@ -14,7 +14,7 @@ export class TidyStore {
   private readonly settingsFile: string;
 
   constructor(dataDir?: string) {
-    this.dataDir = dataDir ? path.resolve(dataDir) : path.join(os.homedir(), '.tidyplace');
+    this.dataDir = dataDir ? path.resolve(dataDir) : path.join(os.homedir(), '.ordo');
     this.scansDir = path.join(this.dataDir, 'scans');
     this.plansDir = path.join(this.dataDir, 'plans');
     this.runsDir = path.join(this.dataDir, 'runs');
@@ -49,9 +49,9 @@ export class TidyStore {
     return crypto.createHash('sha1').update(path.resolve(targetDir)).digest('hex').slice(0, 16);
   }
 
-  async getSettings(): Promise<TidySettings> {
-    const saved = await this.readJsonSafe<Partial<TidySettings>>(this.settingsFile);
-    const defaults: TidySettings = {
+  async getSettings(): Promise<OrdoSettings> {
+    const saved = await this.readJsonSafe<Partial<OrdoSettings>>(this.settingsFile);
+    const defaults: OrdoSettings = {
       allowedDirs: getDefaultAllowedDirs(),
       privacyMode: 'standard',
       requireUiApproval: true,
@@ -69,9 +69,9 @@ export class TidyStore {
   async updateSettings(patch: {
     privacyMode?: PrivacyMode;
     requireUiApproval?: boolean;
-  }): Promise<TidySettings> {
+  }): Promise<OrdoSettings> {
     const cur = await this.getSettings();
-    const next: TidySettings = {
+    const next: OrdoSettings = {
       ...cur,
       privacyMode: patch.privacyMode ?? cur.privacyMode,
       requireUiApproval: typeof patch.requireUiApproval === 'boolean' ? patch.requireUiApproval : cur.requireUiApproval,
@@ -81,12 +81,12 @@ export class TidyStore {
     return next;
   }
 
-  async addAllowedDir(inputPath: string): Promise<TidySettings> {
+  async addAllowedDir(inputPath: string): Promise<OrdoSettings> {
     const resolved = await assertSafeTargetDirBase(inputPath);
     const cur = await this.getSettings();
     const set = new Set(cur.allowedDirs.map((d) => path.resolve(d)));
     set.add(resolved);
-    const next: TidySettings = {
+    const next: OrdoSettings = {
       ...cur,
       allowedDirs: Array.from(set),
       updatedAt: new Date().toISOString(),
@@ -95,7 +95,7 @@ export class TidyStore {
     return next;
   }
 
-  async removeAllowedDir(inputPath: string): Promise<TidySettings> {
+  async removeAllowedDir(inputPath: string): Promise<OrdoSettings> {
     const expanded = expandUserPath(inputPath);
     let targetReal = expanded;
     try {
@@ -126,7 +126,7 @@ export class TidyStore {
     if (filtered.length === 0) {
       throw new Error('至少保留一个已授权目录');
     }
-    const next: TidySettings = {
+    const next: OrdoSettings = {
       ...cur,
       allowedDirs: filtered,
       updatedAt: new Date().toISOString(),
@@ -183,24 +183,24 @@ export class TidyStore {
     return this.readJsonSafe<ScanResult>(filePath);
   }
 
-  async savePlan(plan: TidyPlan): Promise<void> {
+  async savePlan(plan: OrdoPlan): Promise<void> {
     const filePath = path.join(this.plansDir, `${plan.planId}.json`);
     await this.atomicWriteJson(filePath, plan);
   }
 
-  async getPlan(planId: string): Promise<TidyPlan | null> {
+  async getPlan(planId: string): Promise<OrdoPlan | null> {
     const safeId = path.basename(planId);
     const filePath = path.join(this.plansDir, `${safeId}.json`);
-    return this.readJsonSafe<TidyPlan>(filePath);
+    return this.readJsonSafe<OrdoPlan>(filePath);
   }
 
-  async listPlans(limit = 20): Promise<TidyPlan[]> {
+  async listPlans(limit = 20): Promise<OrdoPlan[]> {
     await this.ensureDirs();
     const files = await fs.readdir(this.plansDir);
-    const plans: TidyPlan[] = [];
+    const plans: OrdoPlan[] = [];
     for (const file of files) {
       if (!file.endsWith('.json')) continue;
-      const p = await this.readJsonSafe<TidyPlan>(path.join(this.plansDir, file));
+      const p = await this.readJsonSafe<OrdoPlan>(path.join(this.plansDir, file));
       if (p) plans.push(p);
     }
     plans.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));

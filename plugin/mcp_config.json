@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "tidyplace": {
+    "ordo": {
       "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/bin/tidyplace-mcp.mjs",
+        "${PLUGIN_ROOT}/bin/ordo-mcp.mjs",
         "--ui-host"
       ]
     }

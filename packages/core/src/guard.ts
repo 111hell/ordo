@@ -203,7 +203,7 @@ export async function validateTargetDir(
     const ok = await isDirWithinAllowedRoots(resolved, allowed);
     if (!ok) {
       throw new Error(
-        `目录未在授权白名单内: ${resolved}。为防止越权访问，请先在 TidyPlace 面板的「目录与安全」中添加并授权该目录后再扫描。`,
+        `目录未在授权白名单内: ${resolved}。为防止越权访问，请先在 Ordo 面板的「目录与安全」中添加并授权该目录后再扫描。`,
       );
     }
   }

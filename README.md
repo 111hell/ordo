@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="./plugin/assets/logo.svg" width="76" height="76" alt="TidyPlace logo" />
+<img src="./plugin/assets/logo.svg" width="76" height="76" alt="Ordo logo" />
 
-<h1>TidyPlace</h1>
+<h1>Ordo</h1>
 
 <p><strong>Local-first, privacy-guarded AI file organizer for your coding agents.</strong><br/>
-Turn a chaotic <code>~/Downloads</code> into clean folders in 3 seconds — zero extra API keys, zero leaked secrets, 100% undoable.</p>
+<em>Ordo ab Chao</em> — turn a chaotic <code>~/Downloads</code> into clean folders in 3 seconds, zero extra API keys, zero leaked secrets, 100% undoable.</p>
 
 <p>
-  <a href="https://github.com/111hell/tidyplace/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/111hell/tidyplace/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
-  <a href="https://www.npmjs.com/package/tidyplace"><img src="https://img.shields.io/npm/v/tidyplace?style=flat-square&color=2563EB" alt="npm" /></a>
+  <a href="https://github.com/111hell/ordo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/111hell/ordo/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/@shirleythewe/ordo"><img src="https://img.shields.io/npm/v/%40shirleythewe%2Fordo?style=flat-square&color=2563EB" alt="npm" /></a>
   <img src="https://img.shields.io/badge/OS-macOS%20%7C%20Windows%20%7C%20Linux-0f172a?style=flat-square" alt="OS" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="MIT License" /></a>
 </p>
@@ -22,13 +22,13 @@ Turn a chaotic <code>~/Downloads</code> into clean folders in 3 seconds — zero
 
 <br/>
 
-<img src="./docs/preview-en.png" width="920" alt="TidyPlace Bento Overview UI" />
+<img src="./docs/preview-en.png" width="920" alt="Ordo Bento Overview UI" />
 
 </div>
 
 <br/>
 
-## Why TidyPlace
+## Why Ordo
 
 <table>
   <tr>
@@ -57,21 +57,21 @@ Turn a chaotic <code>~/Downloads</code> into clean folders in 3 seconds — zero
 
 ## Quick Start
 
-Install once to use `tidy` anywhere *(or run zero-install with `npx -y tidyplace <agent>`)*:
+Install once to use `ordo` anywhere *(or run zero-install with `npx -y @shirleythewe/ordo <agent>`)*:
 
 ```bash
-npm i -g tidyplace
+npm i -g @shirleythewe/ordo
 
-tidy agy      # Antigravity (installs Bento visual UI + skill automatically)
-tidy claude   # Claude Code
-tidy codex    # OpenAI Codex
-tidy pi       # Pi Coding Agent
-tidy cursor   # Cursor
+ordo agy      # Antigravity (installs Bento visual UI + skill automatically)
+ordo claude   # Claude Code
+ordo codex    # OpenAI Codex
+ordo pi       # Pi Coding Agent
+ordo cursor   # Cursor
 ```
 
 Then just ask your agent:
 
-> **"Scan `~/Downloads` with TidyPlace and show me an in-place organization plan."**
+> **"Scan `~/Downloads` with Ordo and show me an in-place organization plan."**
 
 <br/>
 
@@ -84,7 +84,7 @@ flowchart LR
   C -- "Secrets / Keys" --> D["Blocked Locally<br/>0 Bytes to LLM"]
   C -- "Safe Metadata / Redacted Text" --> E["Active Agent LLM<br/>(AGY / Pi / Codex / Claude)"]
   E --> F["🍱 Bento Preview UI<br/>🔐 Execution Lock"]
-  F -- "Human Clicks Apply" --> G["In-Place Tidy<br/>+ 100% 1-Click Undo"]
+  F -- "Human Clicks Apply" --> G["In-Place Organize<br/>+ 100% 1-Click Undo"]
 ```
 
 <br/>
@@ -94,12 +94,12 @@ flowchart LR
 Security policy and folder authorization can **never** be modified by an LLM — only by you in the UI or terminal:
 
 ```bash
-tidy policy                      # View allowed folders, privacy mode & execution lock
-tidy allow ~/Documents/Inbox     # Authorize a folder (or: tidy allow --pick)
-tidy strict                      # Switch privacy mode: strict (0 content) | standard
-tidy lock on                     # Toggle anti-prompt-injection execution lock: on | off
-tidy apply <planId>              # Approve & execute from terminal (headless agents)
-tidy undo [runId]                # 100% rollback (restores moved & trashed files)
+ordo policy                      # View allowed folders, privacy mode & execution lock
+ordo allow ~/Documents/Inbox     # Authorize a folder (or: ordo allow --pick)
+ordo strict                      # Switch privacy mode: strict (0 content) | standard
+ordo lock on                     # Toggle anti-prompt-injection execution lock: on | off
+ordo apply <planId>              # Approve & execute from terminal (headless agents)
+ordo undo [runId]                # 100% rollback (restores moved & trashed files)
 ```
 
 <br/>
@@ -116,7 +116,7 @@ tidy undo [runId]                # 100% rollback (restores moved & trashed files
 <summary><strong>Build from source & run red-team E2E tests</strong></summary>
 
 ```bash
-git clone https://github.com/111hell/tidyplace.git && cd tidyplace
+git clone https://github.com/111hell/ordo.git && cd ordo
 pnpm install && pnpm run build && npm link
 pnpm run test:e2e
 ```

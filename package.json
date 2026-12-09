@@ -1,15 +1,17 @@
 {
-  "name": "tidyplace",
-  "version": "0.2.2",
-  "description": "Local-first cross-platform AI file organizer for AGY, Pi, Codex, Claude Code, and Cursor with privacy guard, offline OCR, Bento preview UI, and 100% transactional undo.",
+  "name": "@shirleythewe/ordo",
+  "version": "0.3.0",
+  "description": "Ordo — Local-first cross-platform AI file organizer for AGY, Pi, Codex, Claude Code, and Cursor with privacy guard, offline OCR, Bento preview UI, and 100% transactional undo.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "bin": {
-    "tidy": "dist/cli.mjs",
-    "tidyplace": "dist/cli.mjs"
+    "ordo": "dist/cli.mjs"
   },
   "files": [
     "dist/cli.mjs",
@@ -25,9 +27,10 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/111hell/tidyplace.git"
+    "url": "git+https://github.com/111hell/ordo.git"
   },
   "keywords": [
+    "ordo",
     "mcp",
     "mcp-app",
     "antigravity",
@@ -40,9 +43,9 @@
   ],
   "scripts": {
     "build:native": "node scripts/build-native.mjs",
-    "build:core": "pnpm --filter @tidyplace/core build",
-    "build:ui": "pnpm --filter @tidyplace/ui build",
-    "build:server": "pnpm --filter @tidyplace/mcp-server build",
+    "build:core": "pnpm --filter @ordo/core build",
+    "build:ui": "pnpm --filter @ordo/ui build",
+    "build:server": "pnpm --filter @ordo/mcp-server build",
     "build:dist": "node scripts/bundle-dist.mjs",
     "build": "pnpm run build:native && pnpm run build:core && pnpm run build:ui && pnpm run build:server && pnpm run build:dist",
     "prepublishOnly": "pnpm run build",

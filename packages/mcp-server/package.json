@@ -1,18 +1,18 @@
 {
-  "name": "@tidyplace/mcp-server",
+  "name": "@ordo/mcp-server",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/server.js",
   "bin": {
-    "tidyplace": "./dist/cli.js",
-    "tidyplace-mcp": "./dist/cli.js"
+    "ordo": "./dist/cli.js",
+    "ordo-mcp": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@tidyplace/core": "workspace:*",
+    "@ordo/core": "workspace:*",
     "zod": "^3.25.0"
   },
   "devDependencies": {

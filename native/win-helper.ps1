@@ -16,7 +16,7 @@ $ErrorActionPreference = "Stop"
 if ($Command -eq "pick-folder") {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description = "Select a folder to authorize for TidyPlace"
+    $dialog.Description = "Select a folder to authorize for Ordo"
     $dialog.ShowNewFolderButton = $false
     $result = $dialog.ShowDialog()
     if ($result -eq [System.Windows.Forms.DialogResult]::OK) {

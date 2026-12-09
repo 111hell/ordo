@@ -14,7 +14,7 @@ import {
 } from './guard.js';
 import { moveToMacTrash } from './macHelper.js';
 import { inspectFileNameSensitivity, sanitizeContentWithSensitivity } from './sensitivity.js';
-import type { TidyStore } from './store.js';
+import type { OrdoStore } from './store.js';
 import type {
   ArchiveIndexEntry,
   PlanItem,
@@ -22,7 +22,7 @@ import type {
   RunErrorRecord,
   RunOpRecord,
   RunRecord,
-  TidyPlan,
+  OrdoPlan,
 } from './types.js';
 
 function makeId(prefix: string): string {
@@ -62,7 +62,7 @@ async function renameSafely(sourcePath: string, desiredPath: string): Promise<st
   if (await isCaseOnlySameFile(desiredPath, sourcePath)) {
     const tmpPath = path.join(
       path.dirname(sourcePath),
-      `.tidyplace_case_${crypto.randomBytes(4).toString('hex')}.tmp`,
+      `.ordo_case_${crypto.randomBytes(4).toString('hex')}.tmp`,
     );
     await fs.rename(sourcePath, tmpPath);
     try {
@@ -113,12 +113,12 @@ async function resolveNonConflictingPath(desiredPath: string, sourcePath: string
 }
 
 export async function createPlan(
-  store: TidyStore,
+  store: OrdoStore,
   inputTargetDir: string,
   summary: string,
   rawItems: PlanItemInput[],
   options?: { enforceAllowlist?: boolean },
-): Promise<TidyPlan> {
+): Promise<OrdoPlan> {
   const settings = await store.getSettings();
   const targetDir = await validateTargetDir(inputTargetDir, {
     allowedDirs: settings.allowedDirs,
@@ -222,7 +222,7 @@ export async function createPlan(
   }
 
   const now = new Date().toISOString();
-  const plan: TidyPlan = {
+  const plan: OrdoPlan = {
     planId: makeId('plan'),
     targetDir,
     summary: summary.trim() || `原地整理 ${path.basename(targetDir)}`,
@@ -253,11 +253,11 @@ export interface UpdatePlanItemPatch {
 }
 
 export async function updatePlanItem(
-  store: TidyStore,
+  store: OrdoStore,
   planId: string,
   itemId: string,
   patch: UpdatePlanItemPatch,
-): Promise<TidyPlan> {
+): Promise<OrdoPlan> {
   const plan = await store.getPlan(planId);
   if (!plan) {
     throw new Error(`找不到整理计划: ${planId}`);
@@ -296,7 +296,7 @@ export async function updatePlanItem(
   return plan;
 }
 
-export async function applyPlan(store: TidyStore, planId: string): Promise<RunRecord> {
+export async function applyPlan(store: OrdoStore, planId: string): Promise<RunRecord> {
   const plan = await store.getPlan(planId);
   if (!plan) {
     throw new Error(`找不到整理计划: ${planId}`);
@@ -504,7 +504,7 @@ export interface UndoResult {
   errors: Array<{ from: string; to: string; error: string }>;
 }
 
-export async function undoRun(store: TidyStore, runId: string): Promise<UndoResult> {
+export async function undoRun(store: OrdoStore, runId: string): Promise<UndoResult> {
   const run = await store.getRun(runId);
   if (!run) {
     throw new Error(`找不到执行记录: ${runId}`);

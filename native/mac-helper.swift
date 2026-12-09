@@ -192,7 +192,7 @@ func handleExtract() {
 
 func handleThumbnail(args: [String]) {
     guard args.count >= 3 else {
-        fputs("Usage: tidyplace-mac-helper thumbnail <path> [maxSize]\n", stderr)
+        fputs("Usage: ordo-mac-helper thumbnail <path> [maxSize]\n", stderr)
         exit(1)
     }
     let path = args[2]
@@ -229,7 +229,7 @@ func handleTrash() {
 
 let args = CommandLine.arguments
 if args.count < 2 {
-    fputs("Usage: tidyplace-mac-helper <extract|thumbnail|trash>\n", stderr)
+    fputs("Usage: ordo-mac-helper <extract|thumbnail|trash>\n", stderr)
     exit(1)
 }
 

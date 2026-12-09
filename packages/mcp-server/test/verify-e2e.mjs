@@ -70,7 +70,7 @@ if let ctx = CGContext(pdfUrl as CFURL, mediaBox: &mediaBox, nil) {
     let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = nsCtx
-    ("TidyPlace Architecture Design Spec\\nQuarterly Q4 Technical Review Document" as NSString)
+    ("Ordo Architecture Design Spec\\nQuarterly Q4 Technical Review Document" as NSString)
         .draw(at: NSPoint(x: 50, y: 650), withAttributes: attrs)
     NSGraphicsContext.restoreGraphicsState()
     ctx.endPDFPage()
@@ -92,15 +92,15 @@ if let ctx = CGContext(pdfUrl as CFURL, mediaBox: &mediaBox, nil) {
   await fs.writeFile(path.join(dir, '截屏2026-12-09 10.15.22.png'), tinyPng);
   await fs.writeFile(
     path.join(dir, '未命名.pdf'),
-    buildMinimalValidPdf('TidyPlace Architecture Design Spec Quarterly Review'),
+    buildMinimalValidPdf('Ordo Architecture Design Spec Quarterly Review'),
   );
   return { hasDarwinOcr: false };
 }
 
 async function main() {
-  // On Windows, os.tmpdir() lives inside AppData which TidyPlace intentionally blocks as a system dir
+  // On Windows, os.tmpdir() lives inside AppData which Ordo intentionally blocks as a system dir
   const tmpBase = process.platform === 'win32' ? repoRoot : os.tmpdir();
-  const sandboxRoot = await fs.mkdtemp(path.join(tmpBase, 'tidyplace-e2e-'));
+  const sandboxRoot = await fs.mkdtemp(path.join(tmpBase, 'ordo-e2e-'));
   const targetDir = path.join(sandboxRoot, 'Downloads');
   const dataDir = path.join(sandboxRoot, 'data');
   const outsideFile = path.join(sandboxRoot, 'outside_secret.txt');
@@ -158,7 +158,7 @@ async function main() {
     command: 'node',
     args: [binPath, `--data-dir=${dataDir}`],
   });
-  const headlessClient = new Client({ name: 'tidyplace-headless-client', version: '0.2.0' }, {});
+  const headlessClient = new Client({ name: 'ordo-headless-client', version: '0.2.0' }, {});
   await headlessClient.connect(headlessTransport);
   try {
     const { tools: headlessTools } = await headlessClient.listTools();
@@ -172,8 +172,8 @@ async function main() {
     assert.equal(deniedAllow.isError, true, 'Headless client must be rejected from calling app_add_allowed_dir');
     assert.match(deniedAllow.content?.[0]?.text ?? '', /disabled|not found/i);
 
-    const deniedApply = await headlessClient.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: 'plan_fake' } });
-    assert.equal(deniedApply.isError, true, 'Headless client must be rejected from calling app_apply_tidy_plan');
+    const deniedApply = await headlessClient.callTool({ name: 'app_apply_ordo_plan', arguments: { planId: 'plan_fake' } });
+    assert.equal(deniedApply.isError, true, 'Headless client must be rejected from calling app_apply_ordo_plan');
     assert.match(deniedApply.content?.[0]?.text ?? '', /disabled|not found/i);
   } finally {
     await headlessClient.close();
@@ -184,7 +184,7 @@ async function main() {
     command: 'node',
     args: [binPath, `--data-dir=${dataDir}`, '--ui-host'],
   });
-  const client = new Client({ name: 'tidyplace-e2e-client', version: '0.2.0' }, {});
+  const client = new Client({ name: 'ordo-e2e-client', version: '0.2.0' }, {});
 
   try {
     await client.connect(transport);
@@ -193,14 +193,14 @@ async function main() {
     const { tools } = await client.listTools();
     const toolNames = tools.map((t) => t.name);
     for (const required of [
-      'get_tidyplace_policy',
+      'get_ordo_policy',
       'scan_folder',
-      'propose_tidy_plan',
-      'open_tidyplace',
-      'apply_tidy_plan',
-      'undo_tidy_run',
-      'search_tidy_history',
-      'app_apply_tidy_plan',
+      'propose_ordo_plan',
+      'open_ordo',
+      'apply_ordo_plan',
+      'undo_ordo_run',
+      'search_ordo_history',
+      'app_apply_ordo_plan',
       'app_pick_and_allow_dir',
       'app_add_allowed_dir',
       'app_update_settings',
@@ -211,10 +211,10 @@ async function main() {
     }
 
     const { resources } = await client.listResources();
-    const uiRes = resources.find((r) => r.uri === 'ui://tidyplace/app.html');
+    const uiRes = resources.find((r) => r.uri === 'ui://ordo/app.html');
     assert.ok(uiRes && uiRes.mimeType === 'text/html;profile=mcp-app');
-    const uiDoc = await client.readResource({ uri: 'ui://tidyplace/app.html' });
-    assert.ok((uiDoc.contents[0]?.text ?? '').includes('TidyPlace'));
+    const uiDoc = await client.readResource({ uri: 'ui://ordo/app.html' });
+    assert.ok((uiDoc.contents[0]?.text ?? '').includes('Ordo'));
 
     // 2. Unlisted folder MUST be rejected by allowlist
     const blockedScan = await client.callTool({ name: 'scan_folder', arguments: { path: targetDir } });
@@ -224,14 +224,14 @@ async function main() {
     const badAuthHome = await client.callTool({ name: 'app_add_allowed_dir', arguments: { path: '~' } });
     assert.equal(badAuthHome.isError, true);
 
-    // 4. Cross-platform CLI direct shorthand (tidy codex / npx mode / strict / lock) & allowlist authorization
+    // 4. Cross-platform CLI direct shorthand (ordo codex / npx mode / strict / lock) & allowlist authorization
     const setupOut = execFileSync('node', [binPath, 'codex'], { encoding: 'utf8' });
-    assert.ok(setupOut.includes('mcp_servers.tidyplace'));
+    assert.ok(setupOut.includes('mcp_servers.ordo'));
     const setupNpxOut = execFileSync('node', [binPath, 'codex'], {
       encoding: 'utf8',
-      env: { ...process.env, TIDYPLACE_FORCE_NPX: '1' },
+      env: { ...process.env, ORDO_FORCE_NPX: '1' },
     });
-    assert.ok(setupNpxOut.includes('command = "npx"') && setupNpxOut.includes('"-y","tidyplace"'));
+    assert.ok(setupNpxOut.includes('command = "npx"') && setupNpxOut.includes('"-y","@shirleythewe/ordo"'));
     execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'allow', targetDir], { stdio: 'pipe' });
 
     // 5. Batched pagination check (offset / maxFiles / nextOffset / remainingFiles)
@@ -282,7 +282,7 @@ async function main() {
       assert.ok(pngItem.snippet.includes('滴滴') || pngItem.snippet.includes('48.50'));
     }
     const pdfItem = scanData.items.find((i) => i.relativePath === '未命名.pdf');
-    assert.ok(pdfItem?.snippet?.includes('TidyPlace'), `Expected PDF text extracted, got: ${pdfItem?.snippet}`);
+    assert.ok(pdfItem?.snippet?.includes('Ordo'), `Expected PDF text extracted, got: ${pdfItem?.snippet}`);
     const piiItem = scanData.items.find((i) => i.relativePath === '医保缴费记录.txt');
     assert.ok(piiItem?.snippet?.includes('个人医疗保险') && piiItem?.snippet?.includes('[已脱敏证件号]'));
 
@@ -302,7 +302,7 @@ async function main() {
 
     // 8b. Propose plan MUST reject protected dirs, hidden files, in-progress files, and symlink subdirs
     const badProtectedSource = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: 'should fail',
@@ -312,7 +312,7 @@ async function main() {
     assert.equal(badProtectedSource.isError, true);
 
     const badHiddenSource = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: 'should fail',
@@ -322,7 +322,7 @@ async function main() {
     assert.equal(badHiddenSource.isError, true);
 
     const badProtectedDest = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: 'should fail',
@@ -333,7 +333,7 @@ async function main() {
 
     if (symlinkCreated) {
       const badSymlinkDest = await client.callTool({
-        name: 'propose_tidy_plan',
+        name: 'propose_ordo_plan',
         arguments: {
           targetDir,
           summary: 'should fail',
@@ -346,7 +346,7 @@ async function main() {
     // 8c. Paginated scan overwrites batch 1, yet content-detected secret (proxy-config.js) MUST stay guarded
     await client.callTool({ name: 'scan_folder', arguments: { path: targetDir, offset: 6, maxFiles: 2 } });
     const paginatedGuardRes = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: 'verify persisted secret guard + extension preservation',
@@ -394,7 +394,7 @@ async function main() {
 
     // 9. Propose plan + high-sensitivity auto-trash downgrade guardrail
     const proposeRes = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: '原地归类截图与文档，清理重复文件与旧安装包',
@@ -410,7 +410,7 @@ async function main() {
             sourceRelPath: '未命名.pdf',
             action: 'move',
             targetSubdir: '已有文档',
-            targetName: 'TidyPlace架构设计文档.pdf',
+            targetName: 'Ordo架构设计文档.pdf',
             reason: 'PDF正文为技术评审文档，复用已有目录',
           },
           {
@@ -443,12 +443,12 @@ async function main() {
     assert.equal(guardedAws?.action, 'keep');
     assert.equal(guardedAws?.enabled, false);
 
-    // 10. Execution Lock blocks model apply_tidy_plan
-    const blockedApply = await client.callTool({ name: 'apply_tidy_plan', arguments: { planId: plan.planId } });
+    // 10. Execution Lock blocks model apply_ordo_plan
+    const blockedApply = await client.callTool({ name: 'apply_ordo_plan', arguments: { planId: plan.planId } });
     assert.equal(blockedApply.isError, true);
 
-    // 11. Human UI app_apply_tidy_plan succeeds
-    const applyRes = await client.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: plan.planId } });
+    // 11. Human UI app_apply_ordo_plan succeeds
+    const applyRes = await client.callTool({ name: 'app_apply_ordo_plan', arguments: { planId: plan.planId } });
     const run = applyRes.structuredContent.run;
     assert.equal(run.errors.length, 0);
     assert.equal(run.operations.length, 5);
@@ -463,13 +463,13 @@ async function main() {
     await fs.access(path.join(targetDir, '已有文档'));
 
     // 13. Pure-JS PDF extractor fallback verified explicitly
-    const { extractPdfTextJs } = await import('@tidyplace/core');
+    const { extractPdfTextJs } = await import('@ordo/core');
     const jsPdf = await extractPdfTextJs(path.join(targetDir, '未命名.pdf'));
-    assert.ok(jsPdf.text.includes('TidyPlace'));
+    assert.ok(jsPdf.text.includes('Ordo'));
 
     // 14. Case-only rename & partial undo retryability & disallow validation
     const casePlanRes = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: 'case-only rename & partial undo check',
@@ -480,7 +480,7 @@ async function main() {
       },
     });
     const casePlan = casePlanRes.structuredContent.plan;
-    const caseRun = (await client.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: casePlan.planId } }))
+    const caseRun = (await client.callTool({ name: 'app_apply_ordo_plan', arguments: { planId: casePlan.planId } }))
       .structuredContent.run;
     assert.equal(caseRun.errors.length, 0);
     const entriesAfterCase = await fs.readdir(targetDir);
@@ -490,7 +490,7 @@ async function main() {
     const movedPdf = path.join(targetDir, '临时归档', '未命名.pdf');
     const parkedPdf = path.join(sandboxRoot, 'parked.pdf');
     await fs.rename(movedPdf, parkedPdf);
-    const partialUndo = (await client.callTool({ name: 'undo_tidy_run', arguments: { runId: caseRun.runId } }))
+    const partialUndo = (await client.callTool({ name: 'undo_ordo_run', arguments: { runId: caseRun.runId } }))
       .structuredContent.undo;
     assert.equal(partialUndo.restoredCount, 1);
     assert.equal(partialUndo.errors.length, 1);
@@ -498,7 +498,7 @@ async function main() {
     // Put file back and retry undo -> must succeed cleanly
     await fs.mkdir(path.dirname(movedPdf), { recursive: true });
     await fs.rename(parkedPdf, movedPdf);
-    const retryUndo = (await client.callTool({ name: 'undo_tidy_run', arguments: { runId: caseRun.runId } }))
+    const retryUndo = (await client.callTool({ name: 'undo_ordo_run', arguments: { runId: caseRun.runId } }))
       .structuredContent.undo;
     assert.equal(retryUndo.restoredCount, 1);
     assert.equal(retryUndo.errors.length, 0);
@@ -508,7 +508,7 @@ async function main() {
     // 15. mkdir collision with regular file during applyPlan must NOT crash or lose journal for earlier moves
     await fs.writeFile(path.join(targetDir, '冲突文件'), 'plain file blocking subdir', 'utf8');
     const mixedPlanRes = await client.callTool({
-      name: 'propose_tidy_plan',
+      name: 'propose_ordo_plan',
       arguments: {
         targetDir,
         summary: 'test journal survival on per-item subdir collision',
@@ -521,11 +521,11 @@ async function main() {
     const mixedPlan = mixedPlanRes.structuredContent.plan;
     // Create a file with the same name as '待冲突目录' AFTER plan creation to trigger runtime mkdir collision
     await fs.writeFile(path.join(targetDir, '待冲突目录'), 'blocker', 'utf8');
-    const mixedRun = (await client.callTool({ name: 'app_apply_tidy_plan', arguments: { planId: mixedPlan.planId } }))
+    const mixedRun = (await client.callTool({ name: 'app_apply_ordo_plan', arguments: { planId: mixedPlan.planId } }))
       .structuredContent.run;
     assert.equal(mixedRun.operations.length, 1, 'Earlier move must be recorded in run journal');
     assert.equal(mixedRun.errors.length, 1, 'Colliding subdir must be recorded as item error instead of aborting');
-    const undoMixed = (await client.callTool({ name: 'undo_tidy_run', arguments: { runId: mixedRun.runId } }))
+    const undoMixed = (await client.callTool({ name: 'undo_ordo_run', arguments: { runId: mixedRun.runId } }))
       .structuredContent.undo;
     assert.equal(undoMixed.restoredCount, 1);
     assert.equal(undoMixed.errors.length, 0);
@@ -542,7 +542,7 @@ async function main() {
     } catch {
       disallowFailed = true;
     }
-    assert.equal(disallowFailed, true, 'tidy disallow on unlisted dir must exit non-zero');
+    assert.equal(disallowFailed, true, 'ordo disallow on unlisted dir must exit non-zero');
     execFileSync('node', [binPath, `--data-dir=${dataDir}`, 'disallow', targetDir], { stdio: 'pipe' });
 
     console.log('✅ All 15 cross-platform standalone bundle / security / pagination / CLI / Undo E2E checks passed!');

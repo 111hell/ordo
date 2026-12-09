@@ -1,7 +1,7 @@
 node_modules/
 dist/
 native/bin/
-.tidyplace/
+.ordo/
 .DS_Store
 Thumbs.db
 *.log

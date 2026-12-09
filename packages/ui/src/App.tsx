@@ -27,7 +27,7 @@ interface PlanItem {
   sensitiveReasons?: string[];
 }
 
-interface TidyPlan {
+interface OrdoPlan {
   planId: string;
   targetDir: string;
   summary: string;
@@ -73,7 +73,7 @@ interface RunRecord {
   errors: Array<{ itemId: string; sourceAbsPath: string; error: string }>;
 }
 
-interface TidySettings {
+interface OrdoSettings {
   allowedDirs: string[];
   privacyMode: 'standard' | 'strict';
   requireUiApproval: boolean;
@@ -217,10 +217,10 @@ export const App: React.FC = () => {
   const [busy, setBusy] = useState(false);
 
   const [tab, setTab] = useState<'plan' | 'runs' | 'search' | 'settings'>('plan');
-  const [plan, setPlan] = useState<TidyPlan | null>(null);
+  const [plan, setPlan] = useState<OrdoPlan | null>(null);
   const [recentPlans, setRecentPlans] = useState<PlanSummary[]>([]);
   const [recentRuns, setRecentRuns] = useState<RunRecord[]>([]);
-  const [settings, setSettings] = useState<TidySettings | null>(null);
+  const [settings, setSettings] = useState<OrdoSettings | null>(null);
   const [customDirInput, setCustomDirInput] = useState('');
   const [banner, setBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
@@ -240,7 +240,7 @@ export const App: React.FC = () => {
   const ingestPayload = useCallback((payload: Record<string, unknown> | undefined) => {
     if (!payload) return;
     if ('plan' in payload) {
-      setPlan((payload.plan as TidyPlan | null) ?? null);
+      setPlan((payload.plan as OrdoPlan | null) ?? null);
     }
     if (Array.isArray(payload.recentPlans)) {
       setRecentPlans(payload.recentPlans as PlanSummary[]);
@@ -249,7 +249,7 @@ export const App: React.FC = () => {
       setRecentRuns(payload.recentRuns as RunRecord[]);
     }
     if (payload.settings && typeof payload.settings === 'object') {
-      setSettings(payload.settings as TidySettings);
+      setSettings(payload.settings as OrdoSettings);
     }
     setLoading(false);
   }, []);
@@ -268,7 +268,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const app = new McpApp({ name: 'TidyPlace', version: '0.2.2' }, {});
+    const app = new McpApp({ name: 'Ordo', version: '0.3.0' }, {});
     appRef.current = app;
 
     app.ontoolinput = () => setLoading(true);
@@ -359,7 +359,7 @@ export const App: React.FC = () => {
       );
       try {
         const res = await callTool('app_update_plan_item', { planId: plan.planId, itemId, ...patch });
-        if (res.plan) setPlan(res.plan as TidyPlan);
+        if (res.plan) setPlan(res.plan as OrdoPlan);
       } catch (err) {
         setBanner({ tone: 'error', text: err instanceof Error ? err.message : '保存修改失败' });
       }
@@ -372,7 +372,7 @@ export const App: React.FC = () => {
       if (!plan || itemIds.length === 0) return;
       try {
         const res = await callTool('app_bulk_toggle_items', { planId: plan.planId, itemIds, enabled });
-        if (res.plan) setPlan(res.plan as TidyPlan);
+        if (res.plan) setPlan(res.plan as OrdoPlan);
       } catch (err) {
         setBanner({ tone: 'error', text: err instanceof Error ? err.message : '批量更新失败' });
       }
@@ -393,7 +393,7 @@ export const App: React.FC = () => {
           targetSubdir: nextDir.trim(),
         });
         if (res.plan) {
-          setPlan(res.plan as TidyPlan);
+          setPlan(res.plan as OrdoPlan);
           const sanitized = typeof res.sanitizedSubdir === 'string' ? res.sanitizedSubdir : nextDir.trim();
           setActiveGroupKey(sanitized ? `dir::${sanitized}` : '__root__');
         }
@@ -412,7 +412,7 @@ export const App: React.FC = () => {
     setBanner(null);
     try {
       // Call the app-only human-approved execution endpoint
-      const res = await callTool('app_apply_tidy_plan', { planId: plan.planId });
+      const res = await callTool('app_apply_ordo_plan', { planId: plan.planId });
       ingestPayload(res);
       const run = res.run as RunRecord | undefined;
       const errCount = run?.errors?.length ?? 0;
@@ -432,7 +432,7 @@ export const App: React.FC = () => {
       setBusy(true);
       setBanner(null);
       try {
-        const res = await callTool('undo_tidy_run', { runId });
+        const res = await callTool('undo_ordo_run', { runId });
         ingestPayload(res);
         const undo = res.undo as { restoredCount?: number; removedDirsCount?: number } | undefined;
         setBanner({
@@ -480,7 +480,7 @@ export const App: React.FC = () => {
       e.preventDefault();
       setSearching(true);
       try {
-        const res = await callTool('search_tidy_history', { query: searchQuery, limit: 30 });
+        const res = await callTool('search_ordo_history', { query: searchQuery, limit: 30 });
         setSearchResults((res.results as ArchiveIndexEntry[]) ?? []);
       } catch (err) {
         setBanner({ tone: 'error', text: err instanceof Error ? err.message : '搜索失败' });
@@ -497,8 +497,8 @@ export const App: React.FC = () => {
       if (!app || !canMessage) return;
       const msg =
         typeof nextOffset === 'number' && nextOffset > 0
-          ? `请用 TidyPlace 继续扫描 ${folder} 的下一批文件（offset=${nextOffset}）并给出原地整理方案。`
-          : `请用 TidyPlace 扫描 ${folder} 并给出原地整理和重命名方案。`;
+          ? `请用 Ordo 继续扫描 ${folder} 的下一批文件（offset=${nextOffset}）并给出原地整理方案。`
+          : `请用 Ordo 扫描 ${folder} 并给出原地整理和重命名方案。`;
       await app.sendMessage({
         role: 'user',
         content: [{ type: 'text', text: msg }],
@@ -731,7 +731,7 @@ export const App: React.FC = () => {
       <header className="header">
         <div className="brand-row">
           <div className="brand-icon">T</div>
-          <span className="brand-title">TidyPlace</span>
+          <span className="brand-title">Ordo</span>
           {plan && (
             <span className="path-badge" title={plan.targetDir}>
               {shortenHome(plan.targetDir)}
@@ -756,7 +756,7 @@ export const App: React.FC = () => {
             onClick={() => {
               setTab('search');
               if (searchResults.length === 0) {
-                callTool('search_tidy_history', { query: '', limit: 20 })
+                callTool('search_ordo_history', { query: '', limit: 20 })
                   .then((res) => setSearchResults((res.results as ArchiveIndexEntry[]) ?? []))
                   .catch(() => {});
               }
@@ -1325,7 +1325,7 @@ export const App: React.FC = () => {
                 </button>
               </div>
               <div className="settings-desc">
-                为防止越权访问，TidyPlace 仅允许扫描与整理白名单内的文件夹（系统目录、隐藏目录、~/.ssh 等均被代码层硬封禁）。无界面 Agent 用户也可在终端运行 <code>tidyplace allow &lt;目录&gt;</code> 授权。
+                为防止越权访问，Ordo 仅允许扫描与整理白名单内的文件夹（系统目录、隐藏目录、~/.ssh 等均被代码层硬封禁）。无界面 Agent 用户也可在终端运行 <code>ordo allow &lt;目录&gt;</code> 授权。
               </div>
 
               <div className="dir-list">
@@ -1405,7 +1405,7 @@ export const App: React.FC = () => {
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 12.5 }}>安全执行锁（默认开启）</div>
                   <div className="settings-desc">
-                    开启后，大模型只能扫描与提案，无法静默执行移动或清理——必须由你在面板点「一键整理」或在终端运行 <code>tidyplace apply</code>。
+                    开启后，大模型只能扫描与提案，无法静默执行移动或清理——必须由你在面板点「一键整理」或在终端运行 <code>ordo apply</code>。
                   </div>
                 </div>
                 <button

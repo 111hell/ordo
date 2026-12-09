@@ -9,20 +9,20 @@ const repoRoot = path.resolve(__dirname, '..');
 
 if (process.platform !== 'darwin') {
   console.log(
-    `[tidyplace] Platform "${process.platform}": skipping macOS Swift helper build (using cross-platform PDF/OCR/thumbnail adapters).`,
+    `[ordo] Platform "${process.platform}": skipping macOS Swift helper build (using cross-platform PDF/OCR/thumbnail adapters).`,
   );
   process.exit(0);
 }
 
 const outDir = path.join(repoRoot, 'native', 'bin');
 const srcFile = path.join(repoRoot, 'native', 'mac-helper.swift');
-const outFile = path.join(outDir, 'tidyplace-mac-helper');
+const outFile = path.join(outDir, 'ordo-mac-helper');
 
 try {
   execFileSync('swiftc', ['--version'], { stdio: 'ignore' });
 } catch {
   console.warn(
-    '[tidyplace] Warning: swiftc not found on macOS. Skipping native Apple Vision helper (will fall back to cross-platform JS PDF extraction).',
+    '[ordo] Warning: swiftc not found on macOS. Skipping native Apple Vision helper (will fall back to cross-platform JS PDF extraction).',
   );
   process.exit(0);
 }
@@ -46,4 +46,4 @@ execFileSync(
   ],
   { stdio: 'inherit' },
 );
-console.log(`[tidyplace] Built macOS native helper: ${outFile}`);
+console.log(`[ordo] Built macOS native helper: ${outFile}`);

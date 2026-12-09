@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec node "${DIR}/tidyplace-mcp.mjs" "$@"
+exec node "${DIR}/ordo-mcp.mjs" "$@"
 

@@ -14,19 +14,19 @@ import {
   revealInFinder,
   sanitizeSubdir,
   scanFolder,
-  TidyStore,
+  OrdoStore,
   undoRun,
   updatePlanItem,
-  type TidyPlan,
-} from '@tidyplace/core';
+  type OrdoPlan,
+} from '@ordo/core';
 import { z } from 'zod';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export const APP_URI = 'ui://tidyplace/app.html';
+export const APP_URI = 'ui://ordo/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
 
-export interface TidyServerOptions {
+export interface OrdoServerOptions {
   dataDir?: string;
   uiHtmlPath?: string;
   /** Optional override for headless trusted CLI/automation contexts */
@@ -37,7 +37,7 @@ export interface TidyServerOptions {
 
 function resolveDefaultUiHtmlPath(): string {
   const candidates = [
-    process.env.TIDYPLACE_UI_HTML,
+    process.env.ORDO_UI_HTML,
     path.resolve(__dirname, 'ui.html'),
     path.resolve(__dirname, '../../ui/dist/index.html'),
     path.resolve(__dirname, '../../../packages/ui/dist/index.html'),
@@ -59,7 +59,7 @@ function resolveDefaultUiHtmlPath(): string {
 async function readUiHtml(explicitPath?: string): Promise<string> {
   const candidates = [
     explicitPath,
-    process.env.TIDYPLACE_UI_HTML,
+    process.env.ORDO_UI_HTML,
     path.resolve(__dirname, 'ui.html'),
     path.resolve(__dirname, '../../ui/dist/index.html'),
     path.resolve(__dirname, '../../../packages/ui/dist/index.html'),
@@ -76,9 +76,9 @@ async function readUiHtml(explicitPath?: string): Promise<string> {
   }
   return `<!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>TidyPlace</title></head>
+<head><meta charset="utf-8"><title>Ordo</title></head>
 <body style="font-family:system-ui;padding:24px;">
-  <h2>TidyPlace UI 尚未构建</h2>
+  <h2>Ordo UI 尚未构建</h2>
   <p>请运行 <code>pnpm run build</code> 生成前端单文件界面 (${resolveDefaultUiHtmlPath()})。</p>
 </body>
 </html>`;
@@ -91,7 +91,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function summarizePlanForModel(plan: TidyPlan, requireUiApproval: boolean): string {
+function summarizePlanForModel(plan: OrdoPlan, requireUiApproval: boolean): string {
   const moveCount = plan.items.filter((i) => i.enabled && i.action === 'move').length;
   const trashCount = plan.items.filter((i) => i.enabled && i.action === 'trash').length;
   const keepCount = plan.items.filter((i) => !i.enabled || i.action === 'keep').length;
@@ -106,12 +106,12 @@ function summarizePlanForModel(plan: TidyPlan, requireUiApproval: boolean): stri
     `统计: 移动/重命名 ${moveCount} 项，移入废纸篓 ${trashCount} 项，保留不动 ${keepCount} 项${sensCount > 0 ? `（含本地隐私守卫保护 ${sensCount} 项）` : ''}`,
     subdirs.length > 0 ? `目标子目录: ${subdirs.join('、')}` : '目标子目录: 原地重命名',
     requireUiApproval
-      ? `安全执行锁已开启：请用户在 TidyPlace 面板中点击「一键整理」，或在终端运行 tidyplace apply ${plan.planId} 确认执行。`
+      ? `安全执行锁已开启：请用户在 Ordo 面板中点击「一键整理」，或在终端运行 ordo apply ${plan.planId} 确认执行。`
       : `请等待用户确认后再执行整理，执行后随时支持一键撤回。`,
   ].join('\n');
 }
 
-async function isFileKnownToStore(store: TidyStore, candidatePath: string): Promise<boolean> {
+async function isFileKnownToStore(store: OrdoStore, candidatePath: string): Promise<boolean> {
   let lstat;
   try {
     lstat = await fs.lstat(candidatePath);
@@ -153,7 +153,7 @@ async function isFileKnownToStore(store: TidyStore, candidatePath: string): Prom
   return false;
 }
 
-async function buildUiStatePayload(store: TidyStore, planId?: string) {
+async function buildUiStatePayload(store: OrdoStore, planId?: string) {
   const [plans, recentRuns, settings] = await Promise.all([
     store.listPlans(15),
     store.listRuns(15),
@@ -177,19 +177,19 @@ async function buildUiStatePayload(store: TidyStore, planId?: string) {
   };
 }
 
-export function createTidyPlaceServer(options: TidyServerOptions = {}) {
-  const store = new TidyStore(options.dataDir);
+export function createOrdoServer(options: OrdoServerOptions = {}) {
+  const store = new OrdoStore(options.dataDir);
   const server = new McpServer({
-    name: 'tidyplace',
-    version: '0.2.2',
+    name: 'ordo',
+    version: '0.3.0',
   });
 
   // 1. MCP App UI Resource
   server.registerResource(
-    'tidyplace-app',
+    'ordo-app',
     APP_URI,
     {
-      title: 'TidyPlace Visual Organizer',
+      title: 'Ordo Visual Organizer',
       description: 'Interactive local file organizer preview, privacy guard, allowlist manager, and undo workbench.',
       mimeType: APP_MIME,
       _meta: {
@@ -212,11 +212,11 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     },
   );
 
-  // 2. get_tidyplace_policy (Read-only for Model so any Agent knows authorized folders & privacy settings)
+  // 2. get_ordo_policy (Read-only for Model so any Agent knows authorized folders & privacy settings)
   server.registerTool(
-    'get_tidyplace_policy',
+    'get_ordo_policy',
     {
-      title: '查看 TidyPlace 授权目录与安全策略（只读）',
+      title: '查看 Ordo 授权目录与安全策略（只读）',
       description:
         '查看当前已授权允许整理的目录白名单、隐私模式（standard/strict）与安全执行锁状态。模型只能读取，不能修改策略。',
       inputSchema: {},
@@ -227,8 +227,8 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
         `已授权目录白名单 (${settings.allowedDirs.length}):`,
         ...settings.allowedDirs.map((d) => `  - ${d}`),
         `隐私模式: ${settings.privacyMode === 'strict' ? 'strict（严格零正文，仅元数据）' : 'standard（高危凭据拦截 + 隐私脱敏）'}`,
-        `安全执行锁: ${settings.requireUiApproval && !options.allowModelApply ? '开启（仅人类在面板点击或终端运行 tidyplace apply 可执行改动）' : '关闭'}`,
-        `授权新目录方式: 在 TidyPlace 面板「目录与安全」点击添加，或在终端运行 tidyplace allow <目录路径>`,
+        `安全执行锁: ${settings.requireUiApproval && !options.allowModelApply ? '开启（仅人类在面板点击或终端运行 ordo apply 可执行改动）' : '关闭'}`,
+        `授权新目录方式: 在 Ordo 面板「目录与安全」点击添加，或在终端运行 ordo allow <目录路径>`,
       ].join('\n');
       return {
         content: [{ type: 'text', text }],
@@ -312,9 +312,9 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     },
   );
 
-  // 4. propose_tidy_plan (Model -> renders Bento overview UI)
+  // 4. propose_ordo_plan (Model -> renders Bento overview UI)
   server.registerTool(
-    'propose_tidy_plan',
+    'propose_ordo_plan',
     {
       title: '提交原地整理方案并打开可视化面板',
       description:
@@ -357,12 +357,12 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     },
   );
 
-  // 5. open_tidyplace (Entrypoints: aux_pane & global, all args optional)
+  // 5. open_ordo (Entrypoints: aux_pane & global, all args optional)
   server.registerTool(
-    'open_tidyplace',
+    'open_ordo',
     {
-      title: 'TidyPlace',
-      description: '打开 TidyPlace 本地文件整理工作台，可选择/授权目录、切换隐私模式、审核方案或一键撤回。',
+      title: 'Ordo',
+      description: '打开 Ordo 本地文件整理工作台，可选择/授权目录、切换隐私模式、审核方案或一键撤回。',
       inputSchema: {
         planId: z.string().optional().describe('可选：指定要展示的 planId'),
       },
@@ -372,8 +372,8 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
         },
         'com.google.antigravity/ui': {
           entrypoints: [
-            { type: 'aux_pane', title: 'TidyPlace' },
-            { type: 'global', title: 'TidyPlace' },
+            { type: 'aux_pane', title: 'Ordo' },
+            { type: 'global', title: 'Ordo' },
           ],
         },
       },
@@ -381,8 +381,8 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     async (args) => {
       const state = await buildUiStatePayload(store, args?.planId);
       const summaryText = state.plan
-        ? `已打开 TidyPlace 工作台，当前方案: ${state.plan.planId} (${state.plan.targetDir}, 状态: ${state.plan.status})`
-        : `已打开 TidyPlace 工作台。当前已授权目录: ${state.settings.allowedDirs.join('、')}`;
+        ? `已打开 Ordo 工作台，当前方案: ${state.plan.planId} (${state.plan.targetDir}, 状态: ${state.plan.status})`
+        : `已打开 Ordo 工作台。当前已授权目录: ${state.settings.allowedDirs.join('、')}`;
 
       return {
         content: [{ type: 'text', text: summaryText }],
@@ -394,13 +394,13 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     },
   );
 
-  // 6. apply_tidy_plan (Model-visible, guarded by Execution Lock!)
+  // 6. apply_ordo_plan (Model-visible, guarded by Execution Lock!)
   server.registerTool(
-    'apply_tidy_plan',
+    'apply_ordo_plan',
     {
       title: '执行整理方案（受安全执行锁保护）',
       description:
-        '执行指定 planId 的整理方案。当安全执行锁开启时（默认开启），大模型不可直接执行，必须由用户在 TidyPlace 面板点击确认或在终端运行 tidyplace apply <planId>。',
+        '执行指定 planId 的整理方案。当安全执行锁开启时（默认开启），大模型不可直接执行，必须由用户在 Ordo 面板点击确认或在终端运行 ordo apply <planId>。',
       inputSchema: {
         planId: z.string().describe('要执行的整理方案 ID'),
       },
@@ -409,7 +409,7 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
       const settings = await store.getSettings();
       if (settings.requireUiApproval && !options.allowModelApply) {
         throw new Error(
-          `安全执行锁已开启（防提示词注入保护）：禁止模型直接执行文件移动或清理。请用户在 TidyPlace 面板点击「一键整理」，或在终端运行：tidyplace apply ${planId}（如需允许模型直接执行，可在面板「目录与安全」关闭执行锁或运行 tidyplace config --execution-lock off）。`,
+          `安全执行锁已开启（防提示词注入保护）：禁止模型直接执行文件移动或清理。请用户在 Ordo 面板点击「一键整理」，或在终端运行：ordo apply ${planId}（如需允许模型直接执行，可在面板「目录与安全」关闭执行锁或运行 ordo config --execution-lock off）。`,
         );
       }
 
@@ -418,7 +418,7 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
       const text = [
         `整理执行完成 (${run.runId})`,
         `成功处理: ${run.operations.length} 个文件，失败: ${run.errors.length} 个`,
-        `如需还原，可调用 undo_tidy_run("${run.runId}") 或运行 tidyplace undo ${run.runId}。`,
+        `如需还原，可调用 undo_ordo_run("${run.runId}") 或运行 ordo undo ${run.runId}。`,
       ].join('\n');
 
       return {
@@ -431,9 +431,9 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     },
   );
 
-  // 7. undo_tidy_run (Model + App — safe rollback)
+  // 7. undo_ordo_run (Model + App — safe rollback)
   server.registerTool(
-    'undo_tidy_run',
+    'undo_ordo_run',
     {
       title: '一键撤回上次整理',
       description: '按事务日志将指定 runId 的所有已移动、重命名或移入废纸篓的文件原路还原，并清理自动新建的空目录。',
@@ -466,9 +466,9 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     },
   );
 
-  // 8. search_tidy_history (Model + App)
+  // 8. search_ordo_history (Model + App)
   server.registerTool(
-    'search_tidy_history',
+    'search_ordo_history',
     {
       title: '找回已整理/重命名的文件',
       description: '按原文件名、新路径、整理理由或已脱敏摘要搜索历史整理记录。',
@@ -524,7 +524,7 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
     server.registerTool(
       'app_get_state',
       {
-        title: 'Fetch TidyPlace UI state',
+        title: 'Fetch Ordo UI state',
         description: 'App-only tool to load active plan, recent plans, runs, and security settings.',
         inputSchema: { planId: z.string().optional() },
         _meta: { ui: { visibility: ['app'] } },
@@ -538,7 +538,7 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
 
   trackAppTool(
     server.registerTool(
-      'app_apply_tidy_plan',
+      'app_apply_ordo_plan',
       {
         title: 'Human-approved apply from UI',
         description: 'App-only execution endpoint invoked exclusively by user click in the UI.',
@@ -829,8 +829,8 @@ export function createTidyPlaceServer(options: TidyServerOptions = {}) {
   return { server, store };
 }
 
-export async function startStdioServer(options: TidyServerOptions = {}) {
-  const { server } = createTidyPlaceServer(options);
+export async function startStdioServer(options: OrdoServerOptions = {}) {
+  const { server } = createOrdoServer(options);
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

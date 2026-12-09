@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPlan, ensureMacHelperBuilt, pickFolderNative, TidyStore, undoRun } from '@tidyplace/core';
+import { applyPlan, ensureMacHelperBuilt, OrdoStore, pickFolderNative, undoRun } from '@ordo/core';
 import { startStdioServer } from './server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,7 +52,7 @@ async function copyFileSafe(src: string, dest: string) {
 function isEphemeralNpxPath(scriptPath: string): boolean {
   const norm = scriptPath.replace(/\\/g, '/').toLowerCase();
   return (
-    process.env.TIDYPLACE_FORCE_NPX === '1' ||
+    process.env.ORDO_FORCE_NPX === '1' ||
     norm.includes('/_npx/') ||
     norm.includes('/npm-cache/_npx/') ||
     norm.includes('/pnpm/dlx/') ||
@@ -68,8 +68,8 @@ function resolveMcpLaunchSpec(entryScript: string, extraArgs: string[] = []): {
   if (isEphemeralNpxPath(entryScript)) {
     return {
       command: 'npx',
-      args: ['-y', 'tidyplace', ...extraArgs],
-      displayCli: 'npx -y tidyplace',
+      args: ['-y', '@shirleythewe/ordo', ...extraArgs],
+      displayCli: 'npx -y @shirleythewe/ordo',
     };
   }
   return {
@@ -83,7 +83,7 @@ async function runSetup(platform: string | undefined) {
   const pkgRoot = resolvePackageRoot();
   const pluginSrc = path.join(pkgRoot, 'plugin');
   const distCli = path.join(pkgRoot, 'dist', 'cli.mjs');
-  const fallbackLauncher = path.join(pkgRoot, 'plugin', 'bin', 'tidyplace-mcp.mjs');
+  const fallbackLauncher = path.join(pkgRoot, 'plugin', 'bin', 'ordo-mcp.mjs');
   let entryScript = distCli;
   try {
     await fs.access(distCli);
@@ -101,12 +101,12 @@ async function runSetup(platform: string | undefined) {
   }
 
   if (target === 'agy' || target === 'antigravity') {
-    const destDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'tidyplace');
+    const destDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ordo');
     try {
       const st = await fs.lstat(destDir);
       if (st.isSymbolicLink()) {
         console.log(`ℹ️ 检测到本地开发软链已存在: ${destDir} -> ${await fs.readlink(destDir)}`);
-        console.log('如需覆盖为独立安装，请先移除该软链后再运行 tidyplace setup agy。');
+        console.log('如需覆盖为独立安装，请先移除该软链后再运行 ordo agy。');
         return;
       }
     } catch {
@@ -117,13 +117,13 @@ async function runSetup(platform: string | undefined) {
     await copyFileSafe(path.join(pluginSrc, 'plugin.json'), path.join(destDir, 'plugin.json'));
     await copyFileSafe(path.join(pluginSrc, 'assets', 'logo.svg'), path.join(destDir, 'assets', 'logo.svg'));
     await copyFileSafe(
-      path.join(pluginSrc, 'skills', 'tidy-folder', 'SKILL.md'),
-      path.join(destDir, 'skills', 'tidy-folder', 'SKILL.md'),
+      path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md'),
+      path.join(destDir, 'skills', 'ordo-folder', 'SKILL.md'),
     );
 
     const mcpConfig = {
       mcpServers: {
-        tidyplace: {
+        ordo: {
           command: agyLaunch.command,
           args: agyLaunch.args,
         },
@@ -132,7 +132,7 @@ async function runSetup(platform: string | undefined) {
     await fs.writeFile(path.join(destDir, 'mcp_config.json'), JSON.stringify(mcpConfig, null, 2) + '\n', 'utf8');
     console.log(`✅ 已成功安装 Antigravity (AGY) 插件到: ${destDir}`);
     console.log(`   启动命令: ${agyLaunch.command} ${agyLaunch.args.join(' ')}`);
-    console.log('   AGY 会自动热发现 TidyPlace（无需重启），现在可以在对话或侧边栏直接使用。');
+    console.log('   AGY 会自动热发现 Ordo（无需重启），现在可以在对话或侧边栏直接使用。');
     return;
   }
 
@@ -140,37 +140,37 @@ async function runSetup(platform: string | undefined) {
     console.log(`📦 Pi Coding Agent 接入步骤:
 1. 确保已安装 pi-mcp-adapter（pi install npm:pi-mcp-adapter）
 2. 在你的 MCP 配置中添加:
-${JSON.stringify({ mcpServers: { tidyplace: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}
-3. 可选：将技能文件复制到 ~/.agents/skills/tidy-folder/SKILL.md:
-   mkdir -p ~/.agents/skills/tidy-folder && cp "${path.join(pluginSrc, 'skills', 'tidy-folder', 'SKILL.md')}" ~/.agents/skills/tidy-folder/SKILL.md`);
+${JSON.stringify({ mcpServers: { ordo: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}
+3. 可选：将技能文件复制到 ~/.agents/skills/ordo-folder/SKILL.md:
+   mkdir -p ~/.agents/skills/ordo-folder && cp "${path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md')}" ~/.agents/skills/ordo-folder/SKILL.md`);
     return;
   }
 
   if (target === 'codex') {
     console.log(`📦 OpenAI Codex 接入步骤（不自动修改 ~/.codex 配置，请按需复制）:
 1. 在你的 Codex MCP 配置中加入:
-[mcp_servers.tidyplace]
+[mcp_servers.ordo]
 command = ${JSON.stringify(stdLaunch.command)}
 args = ${JSON.stringify(stdLaunch.args)}
 
 2. 可选：复制技能指引到共享技能目录:
-   mkdir -p ~/.agents/skills/tidy-folder && cp "${path.join(pluginSrc, 'skills', 'tidy-folder', 'SKILL.md')}" ~/.agents/skills/tidy-folder/SKILL.md`);
+   mkdir -p ~/.agents/skills/ordo-folder && cp "${path.join(pluginSrc, 'skills', 'ordo-folder', 'SKILL.md')}" ~/.agents/skills/ordo-folder/SKILL.md`);
     return;
   }
 
   if (target === 'claude' || target === 'claude-code') {
     console.log(`📦 Claude Code 接入命令:
-  claude mcp add tidyplace -- ${stdLaunch.displayCli}`);
+  claude mcp add ordo -- ${stdLaunch.displayCli}`);
     return;
   }
 
   if (target === 'cursor') {
     console.log(`📦 Cursor 接入配置（添加到 ~/.cursor/mcp.json 或项目 .cursor/mcp.json）:
-${JSON.stringify({ mcpServers: { tidyplace: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}`);
+${JSON.stringify({ mcpServers: { ordo: { command: stdLaunch.command, args: stdLaunch.args } } }, null, 2)}`);
     return;
   }
 
-  console.log(`用法: tidyplace setup <agy|pi|codex|claude|cursor>
+  console.log(`用法: ordo setup <agy|pi|codex|claude|cursor>
   agy      一键安装/更新 Antigravity (AGY) 插件（含可视化 Bento 面板与技能）
   pi       输出 Pi Coding Agent 接入配置与技能安装命令
   codex    输出 OpenAI Codex MCP 配置片段与技能路径
@@ -179,21 +179,21 @@ ${JSON.stringify({ mcpServers: { tidyplace: { command: stdLaunch.command, args: 
 }
 
 function printHelp() {
-  console.log(`TidyPlace (tidy) — 本地优先、防泄密、可撤回的跨平台 AI 文件整理工具
+  console.log(`Ordo (ordo) — 本地优先、防泄密、可撤回的跨平台 AI 文件整理工具
 
 接入 Agent:
-  tidy agy | claude | codex | pi | cursor    一键接入对应平台（兼容 npx -y tidyplace <平台>）
+  ordo agy | claude | codex | pi | cursor    一键接入对应平台（兼容 npx -y @shirleythewe/ordo <平台>）
 
 常用命令:
-  tidy policy                                查看授权目录白名单、隐私模式与执行锁
-  tidy allow <目录 | --pick>                 授权新目录（--pick 呼出系统弹窗）
-  tidy disallow <目录>                       撤销目录授权
-  tidy strict | standard                     秒切隐私模式（严格零正文 / 标准脱敏）
-  tidy lock <on|off>                         开关防注入安全执行锁
-  tidy apply <planId>                        人工确认执行方案
-  tidy undo [runId]                          100% 一键原路撤回
-  tidy clear-cache                           清空本地扫描缓存与检索索引
-  tidy [mcp] [--data-dir=<dir>]              作为标准 MCP Server 启动
+  ordo policy                                查看授权目录白名单、隐私模式与执行锁
+  ordo allow <目录 | --pick>                 授权新目录（--pick 呼出系统弹窗）
+  ordo disallow <目录>                       撤销目录授权
+  ordo strict | standard                     秒切隐私模式（严格零正文 / 标准脱敏）
+  ordo lock <on|off>                         开关防注入安全执行锁
+  ordo apply <planId>                        人工确认执行方案
+  ordo undo [runId]                          100% 一键原路撤回
+  ordo clear-cache                           清空本地扫描缓存与检索索引
+  ordo [mcp] [--data-dir=<dir>]              作为标准 MCP Server 启动
 `);
 }
 
@@ -223,7 +223,7 @@ async function runCli() {
     return;
   }
 
-  const store = new TidyStore(dataDir);
+  const store = new OrdoStore(dataDir);
 
   if (cmd === 'strict' || cmd === 'standard') {
     const next = await store.updateSettings({ privacyMode: cmd });
@@ -235,7 +235,7 @@ async function runCli() {
   if (cmd === 'lock') {
     const val = positional[1];
     if (val !== 'on' && val !== 'off') {
-      console.error('用法: tidy lock <on|off>');
+      console.error('用法: ordo lock <on|off>');
       process.exit(1);
     }
     const next = await store.updateSettings({ requireUiApproval: val === 'on' });
@@ -261,7 +261,7 @@ async function runCli() {
       target = picked;
     }
     if (!target) {
-      console.error('请提供要授权的目录路径，或使用 tidyplace allow --pick');
+      console.error('请提供要授权的目录路径，或使用 ordo allow --pick');
       process.exit(1);
     }
     const next = await store.addAllowedDir(target);
@@ -308,7 +308,7 @@ async function runCli() {
   if (cmd === 'apply') {
     const planId = positional[1];
     if (!planId) {
-      console.error('请提供 planId，例如: tidyplace apply plan_xxx');
+      console.error('请提供 planId，例如: ordo apply plan_xxx');
       process.exit(1);
     }
     const run = await applyPlan(store, planId);
@@ -316,7 +316,7 @@ async function runCli() {
     if (run.errors.length > 0) {
       console.error('失败明细:', JSON.stringify(run.errors, null, 2));
     }
-    console.log(`如需还原请运行: tidyplace undo ${run.runId}`);
+    console.log(`如需还原请运行: ordo undo ${run.runId}`);
     return;
   }
 
@@ -345,6 +345,6 @@ async function runCli() {
 }
 
 runCli().catch((err) => {
-  console.error('[tidyplace] error:', err instanceof Error ? err.message : err);
+  console.error('[ordo] error:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

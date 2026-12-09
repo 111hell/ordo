@@ -39,7 +39,7 @@ export interface ProtectedDirInfo {
 
 export type PrivacyMode = 'standard' | 'strict';
 
-export interface TidySettings {
+export interface OrdoSettings {
   allowedDirs: string[];
   privacyMode: PrivacyMode;
   requireUiApproval: boolean;
@@ -99,7 +99,7 @@ export interface PlanItem {
   sensitiveReasons?: string[];
 }
 
-export interface TidyPlan {
+export interface OrdoPlan {
   planId: string;
   targetDir: string;
   summary: string;
