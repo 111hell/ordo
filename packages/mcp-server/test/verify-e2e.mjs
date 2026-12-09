@@ -98,7 +98,9 @@ if let ctx = CGContext(pdfUrl as CFURL, mediaBox: &mediaBox, nil) {
 }
 
 async function main() {
-  const sandboxRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tidyplace-e2e-'));
+  // On Windows, os.tmpdir() lives inside AppData which TidyPlace intentionally blocks as a system dir
+  const tmpBase = process.platform === 'win32' ? repoRoot : os.tmpdir();
+  const sandboxRoot = await fs.mkdtemp(path.join(tmpBase, 'tidyplace-e2e-'));
   const targetDir = path.join(sandboxRoot, 'Downloads');
   const dataDir = path.join(sandboxRoot, 'data');
   const outsideFile = path.join(sandboxRoot, 'outside_secret.txt');
