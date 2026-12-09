@@ -1,5 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -31,25 +33,96 @@ export interface NativeTrashResult {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function resolveMacHelperPath(): string | null {
+let lazyBuildAttempted = false;
+
+function resolveMacSwiftSource(): string | null {
+  const candidates = [
+    path.resolve(__dirname, '../native/mac-helper.swift'),
+    path.resolve(__dirname, '../../../native/mac-helper.swift'),
+    path.resolve(__dirname, '../../native/mac-helper.swift'),
+    path.resolve(process.cwd(), 'native/mac-helper.swift'),
+  ];
+  for (const c of candidates) {
+    try {
+      fs.accessSync(c, fs.constants.R_OK);
+      return c;
+    } catch {
+      // try next
+    }
+  }
+  return null;
+}
+
+export function ensureMacHelperBuilt(): string | null {
   if (process.platform !== 'darwin') return null;
+
+  const cacheDir = path.join(os.homedir(), '.tidyplace', 'bin');
+  const cachedBin = path.join(cacheDir, 'tidyplace-mac-helper');
   const candidates = [
     process.env.TIDYPLACE_HELPER_BIN,
+    cachedBin,
     path.resolve(__dirname, '../native/bin/tidyplace-mac-helper'),
     path.resolve(__dirname, '../../../native/bin/tidyplace-mac-helper'),
     path.resolve(__dirname, '../../native/bin/tidyplace-mac-helper'),
     path.resolve(process.cwd(), 'native/bin/tidyplace-mac-helper'),
   ].filter((p): p is string => Boolean(p));
 
+  const srcFile = resolveMacSwiftSource();
+  let srcMtime = 0;
+  if (srcFile) {
+    try {
+      srcMtime = fs.statSync(srcFile).mtimeMs;
+    } catch {
+      srcMtime = 0;
+    }
+  }
+
   for (const candidate of candidates) {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
+      const binMtime = fs.statSync(candidate).mtimeMs;
+      if (srcMtime === 0 || binMtime >= srcMtime) {
+        return candidate;
+      }
     } catch {
       // try next
     }
   }
-  return null;
+
+  // Lazy one-time compilation into ~/.tidyplace/bin/tidyplace-mac-helper (avoids npm postinstall script warnings!)
+  if (lazyBuildAttempted || !srcFile) return null;
+  lazyBuildAttempted = true;
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const tmpBin = path.join(cacheDir, `tidyplace-mac-helper.${crypto.randomBytes(3).toString('hex')}.tmp`);
+    execFileSync(
+      'swiftc',
+      [
+        '-O',
+        srcFile,
+        '-o',
+        tmpBin,
+        '-framework',
+        'Vision',
+        '-framework',
+        'PDFKit',
+        '-framework',
+        'AppKit',
+        '-framework',
+        'ImageIO',
+      ],
+      { stdio: 'ignore', timeout: 30000 },
+    );
+    fs.chmodSync(tmpBin, 0o755);
+    fs.renameSync(tmpBin, cachedBin);
+    return cachedBin;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveMacHelperPath(): string | null {
+  return ensureMacHelperBuilt();
 }
 
 function resolveWinHelperPath(): string | null {

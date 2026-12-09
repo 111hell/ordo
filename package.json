@@ -19,7 +19,6 @@
     "plugin/plugin.json",
     "plugin/assets/logo.svg",
     "plugin/skills/",
-    "scripts/build-native.mjs",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"
@@ -40,7 +39,6 @@
     "privacy"
   ],
   "scripts": {
-    "postinstall": "node scripts/build-native.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:core": "pnpm --filter @tidyplace/core build",
     "build:ui": "pnpm --filter @tidyplace/ui build",

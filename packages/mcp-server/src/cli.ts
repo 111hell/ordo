@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPlan, pickFolderNative, TidyStore, undoRun } from '@tidyplace/core';
+import { applyPlan, ensureMacHelperBuilt, pickFolderNative, TidyStore, undoRun } from '@tidyplace/core';
 import { startStdioServer } from './server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +91,11 @@ async function runSetup(platform: string | undefined) {
   const agyLaunch = resolveMcpLaunchSpec(entryScript, ['--data-dir=${PLUGIN_DATA}']);
   const stdLaunch = resolveMcpLaunchSpec(entryScript);
   const target = (platform ?? '').toLowerCase();
+
+  // Warm up macOS Apple Vision native helper on setup so first scan is instant
+  if (process.platform === 'darwin' && target) {
+    ensureMacHelperBuilt();
+  }
 
   if (target === 'agy' || target === 'antigravity') {
     const destDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'tidyplace');
