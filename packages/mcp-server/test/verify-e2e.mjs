@@ -193,10 +193,10 @@ async function main() {
     const badAuthHome = await client.callTool({ name: 'app_add_allowed_dir', arguments: { path: '~' } });
     assert.equal(badAuthHome.isError, true);
 
-    // 4. Cross-platform CLI setup output (local & simulated npx cache mode) & allowlist authorization
-    const setupOut = execFileSync('node', [binPath, 'setup', 'codex'], { encoding: 'utf8' });
+    // 4. Cross-platform CLI direct shorthand (tidy codex / npx mode / strict / lock) & allowlist authorization
+    const setupOut = execFileSync('node', [binPath, 'codex'], { encoding: 'utf8' });
     assert.ok(setupOut.includes('mcp_servers.tidyplace'));
-    const setupNpxOut = execFileSync('node', [binPath, 'setup', 'codex'], {
+    const setupNpxOut = execFileSync('node', [binPath, 'codex'], {
       encoding: 'utf8',
       env: { ...process.env, TIDYPLACE_FORCE_NPX: '1' },
     });

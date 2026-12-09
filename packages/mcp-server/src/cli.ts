@@ -171,22 +171,25 @@ ${JSON.stringify({ mcpServers: { tidyplace: { command: stdLaunch.command, args: 
 }
 
 function printHelp() {
-  console.log(`TidyPlace — 本地优先、防泄密、可撤回的跨平台 AI 文件整理工具
+  console.log(`TidyPlace (tidy) — 本地优先、防泄密、可撤回的跨平台 AI 文件整理工具
 
-用法:
-  tidyplace [mcp] [--data-dir=<dir>] [--allow-model-apply]   启动标准 MCP Server（适用于 AGY / Pi / Codex / Claude Code / Cursor）
-  tidyplace setup <agy|pi|codex|claude|cursor>               一键安装或输出对应 Agent 平台的接入配置
-  tidyplace policy                                           查看当前授权目录白名单、隐私模式与执行锁状态
-  tidyplace allow <目录路径>                                  授权一个目录允许 TidyPlace 扫描和整理
-  tidyplace allow --pick                                     呼出系统原生窗口选择器授权目录
-  tidyplace disallow <目录路径>                               撤销某目录的授权
-  tidyplace config --privacy <standard|strict>               切换隐私模式（standard=脱敏拦截 / strict=严格零正文）
-  tidyplace config --execution-lock <on|off>                 开关安全执行锁（on=防注入，需人工确认执行）
-  tidyplace apply <planId>                                   人工确认并执行指定整理方案（无 UI Agent 通用）
-  tidyplace undo [runId]                                     一键原路撤回指定（或最近一次）整理
-  tidyplace clear-cache                                      清空本地扫描缓存与历史检索索引
+接入 Agent:
+  tidy agy | claude | codex | pi | cursor    一键接入对应平台（兼容 npx -y tidyplace <平台>）
+
+常用命令:
+  tidy policy                                查看授权目录白名单、隐私模式与执行锁
+  tidy allow <目录 | --pick>                 授权新目录（--pick 呼出系统弹窗）
+  tidy disallow <目录>                       撤销目录授权
+  tidy strict | standard                     秒切隐私模式（严格零正文 / 标准脱敏）
+  tidy lock <on|off>                         开关防注入安全执行锁
+  tidy apply <planId>                        人工确认执行方案
+  tidy undo [runId]                          100% 一键原路撤回
+  tidy clear-cache                           清空本地扫描缓存与检索索引
+  tidy [mcp] [--data-dir=<dir>]              作为标准 MCP Server 启动
 `);
 }
+
+const PLATFORM_ALIASES = new Set(['agy', 'antigravity', 'claude', 'claude-code', 'codex', 'pi', 'cursor']);
 
 async function runCli() {
   const { dataDir, uiHtmlPath, allowModelApply, positional } = extractGlobalFlags(process.argv.slice(2));
@@ -202,12 +205,36 @@ async function runCli() {
     return;
   }
 
+  if (PLATFORM_ALIASES.has(cmd.toLowerCase())) {
+    await runSetup(cmd);
+    return;
+  }
+
   if (cmd === 'setup') {
     await runSetup(positional[1]);
     return;
   }
 
   const store = new TidyStore(dataDir);
+
+  if (cmd === 'strict' || cmd === 'standard') {
+    const next = await store.updateSettings({ privacyMode: cmd });
+    console.log(`✅ 隐私模式已切换为: ${cmd === 'strict' ? 'strict（严格零正文）' : 'standard（标准脱敏）'}`);
+    console.log(JSON.stringify(next, null, 2));
+    return;
+  }
+
+  if (cmd === 'lock') {
+    const val = positional[1];
+    if (val !== 'on' && val !== 'off') {
+      console.error('用法: tidy lock <on|off>');
+      process.exit(1);
+    }
+    const next = await store.updateSettings({ requireUiApproval: val === 'on' });
+    console.log(`✅ 安全执行锁已${val === 'on' ? '开启' : '关闭'}`);
+    console.log(JSON.stringify(next, null, 2));
+    return;
+  }
 
   if (cmd === 'policy') {
     const s = await store.getSettings();

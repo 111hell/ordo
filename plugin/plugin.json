@@ -1,7 +1,7 @@
 {
   "name": "tidyplace",
   "displayName": "TidyPlace",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local-first cross-platform folder organizer (macOS / Windows / Linux) with privacy guard, offline OCR, PDF extraction, visual Bento review UI, safe trash, and 100% transactional undo.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
