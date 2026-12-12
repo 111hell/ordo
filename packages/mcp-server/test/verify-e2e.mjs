@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -557,12 +557,15 @@ async function main() {
         targetDir,
         summary: 'case-only rename & partial undo check',
         items: [
+          { sourceRelPath: 'gone.txt', action: 'keep', reason: 'missing before planning' },
           { sourceRelPath: 'notes.md', action: 'move', targetSubdir: '', targetName: 'NOTES.md', reason: 'case rename' },
+          { sourceRelPath: 'notes.md', action: 'keep', reason: 'duplicate proposal' },
           { sourceRelPath: '未命名.pdf', action: 'move', targetSubdir: '临时归档', targetName: '未命名.pdf', reason: 'undo retry test' },
         ],
       },
     });
     const casePlan = casePlanRes.structuredContent.plan;
+    assert.deepEqual(casePlan.items.map((item) => item.itemId), casePlan.items.map((_, i) => `p${i + 1}`));
     const caseRun = (await client.callTool({ name: 'app_apply_ordo_plan', arguments: { planId: casePlan.planId } }))
       .structuredContent.run;
     assert.equal(caseRun.errors.length, 0);
@@ -573,16 +576,28 @@ async function main() {
     const movedPdf = path.join(targetDir, '临时归档', '未命名.pdf');
     const parkedPdf = path.join(sandboxRoot, 'parked.pdf');
     await fs.rename(movedPdf, parkedPdf);
-    const partialUndo = (await client.callTool({ name: 'undo_ordo_run', arguments: { runId: caseRun.runId } }))
-      .structuredContent.undo;
+    const partial = await client.callTool({ name: 'undo_ordo_run', arguments: { runId: caseRun.runId } });
+    assert.equal(partial.isError, true);
+    assert.match(partial.content[0].text, /已还原 1 项，1 项未撤回/);
+    const partialUndo = partial.structuredContent.undo;
     assert.equal(partialUndo.restoredCount, 1);
     assert.equal(partialUndo.errors.length, 1);
 
-    // Put file back and retry undo -> must succeed cleanly
+    // A different file at the recorded path must survive a retry, even with the same name.
     await fs.mkdir(path.dirname(movedPdf), { recursive: true });
+    await fs.writeFile(movedPdf, 'replacement');
+    const blocked = spawnSync('node', [binPath, `--data-dir=${dataDir}`, 'undo', caseRun.runId], { encoding: 'utf8' });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /1 项未撤回/);
+    assert.equal(await fs.readFile(movedPdf, 'utf8'), 'replacement');
+    await assert.rejects(fs.access(path.join(targetDir, '未命名.pdf')), { code: 'ENOENT' });
+
+    // Only the original PDF is still pending.
+    await fs.unlink(movedPdf);
     await fs.rename(parkedPdf, movedPdf);
-    const retryUndo = (await client.callTool({ name: 'undo_ordo_run', arguments: { runId: caseRun.runId } }))
-      .structuredContent.undo;
+    const retry = await client.callTool({ name: 'undo_ordo_run', arguments: { runId: caseRun.runId } });
+    assert.ok(!retry.isError);
+    const retryUndo = retry.structuredContent.undo;
     assert.equal(retryUndo.restoredCount, 1);
     assert.equal(retryUndo.errors.length, 0);
     await fs.access(path.join(targetDir, '未命名.pdf'));

@@ -119,6 +119,7 @@ export interface OrdoPlan {
 
 export interface RunOpRecord {
   itemId: string;
+  moveIdentity?: string;
   action: 'move' | 'trash';
   fromAbsPath: string;
   toAbsPath: string;
