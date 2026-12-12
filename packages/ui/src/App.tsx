@@ -849,7 +849,7 @@ export const App: React.FC = () => {
       <main className="main">
         {banner && (
           <div className={`banner ${banner.tone}`}>
-            <span>{banner.text}</span>
+            <span style={{ flex: 1, overflowWrap: 'anywhere' }}>{banner.text}</span>
             <button className="ghost-btn" onClick={() => setBanner(null)}>
               关闭
             </button>
