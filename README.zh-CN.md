@@ -101,7 +101,7 @@ ordo allow ~/Documents/杂物      # 授权新目录（或 ordo allow --pick 呼
 ordo strict                      # 秒切隐私模式：strict（零正文）| standard（脱敏）
 ordo lock on                     # 防提示词注入执行锁：on | off
 ordo apply <planId>              # 终端直接确认执行
-ordo undo [runId]                # 100% 一键原路撤回（含还原废纸篓）
+ordo undo [runId]                # 撤回整理。未全部还原时退出码为 1，可用同一 runId 重试。
 ```
 
 <br/>

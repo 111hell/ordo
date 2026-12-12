@@ -292,7 +292,8 @@ export const App: React.FC = () => {
     const app = appRef.current;
     if (!app) throw new Error('未连接到宿主应用');
     const res = await app.callServerTool({ name, arguments: args });
-    if (res.isError) {
+    // A partial undo still supplies updated history and the remaining operations.
+    if (res.isError && !(name === 'undo_ordo_run' && res.structuredContent?.undo)) {
       const msg =
         res.content?.find((c): c is { type: 'text'; text: string } => c.type === 'text')?.text ??
         '操作失败';
@@ -490,10 +491,14 @@ export const App: React.FC = () => {
       try {
         const res = await callTool('undo_ordo_run', { runId });
         ingestPayload(res);
-        const undo = res.undo as { restoredCount?: number; removedDirsCount?: number } | undefined;
+        const undo = res.undo as { restoredCount: number; removedDirsCount: number; errors: { error: string }[] };
+        if (!Array.isArray(undo?.errors)) throw new Error('未收到完整的撤回结果，请检查整理记录');
+        const failed = undo.errors.length;
         setBanner({
-          tone: 'success',
-          text: `已一键撤回：原路还原 ${undo?.restoredCount ?? 0} 个文件，清理新建空目录 ${undo?.removedDirsCount ?? 0} 个。`,
+          tone: failed ? 'error' : 'success',
+          text: failed
+            ? `已还原 ${undo.restoredCount} 项，${failed} 项未撤回。${undo.errors[0].error}。`
+            : `已一键撤回：原路还原 ${undo.restoredCount} 个文件，清理新建空目录 ${undo.removedDirsCount} 个。`,
         });
       } catch (err) {
         setBanner({ tone: 'error', text: err instanceof Error ? err.message : '撤回失败' });

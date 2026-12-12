@@ -40,6 +40,12 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+// A same-volume rename preserves the file ID, even across in-place edits.
+async function moveIdentity(file: string): Promise<string | undefined> {
+  const stat = await fs.lstat(file, { bigint: true });
+  return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
+}
+
 async function isCaseOnlySameFile(desiredPath: string, sourcePath: string): Promise<boolean> {
   const absDesired = path.resolve(desiredPath);
   const absSource = path.resolve(sourcePath);
@@ -130,8 +136,7 @@ export async function createPlan(
   const planItems: PlanItem[] = [];
   const seenSources = new Set<string>();
 
-  for (let i = 0; i < rawItems.length; i++) {
-    const raw = rawItems[i];
+  for (const raw of rawItems) {
     const cleanRel = raw.sourceRelPath.trim().replace(/^\.\/+/, '');
     let realSourcePath: string;
     try {
@@ -201,7 +206,7 @@ export async function createPlan(
       effectiveAction === 'move' ? sanitizeFileName(raw.targetName, originalName) : originalName;
 
     planItems.push({
-      itemId: `p${i + 1}`,
+      itemId: `p${planItems.length + 1}`,
       sourceRelPath: path.relative(targetDir, sourceAbsPath),
       sourceAbsPath,
       sizeBytes,
@@ -266,7 +271,10 @@ export async function updatePlanItem(
     throw new Error('该计划已执行，不能直接修改（如需重来可先一键撤回）');
   }
 
-  const item = plan.items.find((it) => it.itemId === itemId);
+  const [item, duplicate] = plan.items.filter((it) => it.itemId === itemId);
+  if (duplicate) {
+    throw new Error(`计划项编号重复，请重新生成整理计划: ${itemId}`);
+  }
   if (!item) {
     throw new Error(`找不到计划项: ${itemId}`);
   }
@@ -402,9 +410,11 @@ export async function applyPlan(store: OrdoStore, planId: string): Promise<RunRe
           continue;
         }
 
+        const identity = await moveIdentity(realSourcePath);
         const finalDest = await renameSafely(realSourcePath, desiredDest);
         operations.push({
           itemId: item.itemId,
+          moveIdentity: identity,
           action: 'move',
           fromAbsPath: realSourcePath,
           toAbsPath: finalDest,
@@ -468,9 +478,11 @@ export async function applyPlan(store: OrdoStore, planId: string): Promise<RunRe
             throw new Error('安全拦截：隔离目录 _待清理 真实路径越界');
           }
           const desired = path.join(realQuarantine, path.basename(realSourcePath));
+          const identity = await moveIdentity(realSourcePath);
           const finalDest = await renameSafely(realSourcePath, desired);
           operations.push({
             itemId: item.itemId,
+            moveIdentity: identity,
             action: 'trash',
             fromAbsPath: realSourcePath,
             toAbsPath: finalDest,
@@ -519,12 +531,11 @@ export async function undoRun(store: OrdoStore, runId: string): Promise<UndoResu
 
   for (let i = run.operations.length - 1; i >= 0; i--) {
     const op = run.operations[i];
-    if (!(await pathExists(op.toAbsPath))) {
-      errors.push({ from: op.toAbsPath, to: op.fromAbsPath, error: '当前位置已找不到该文件（可能已被手动移动或清空废纸篓）' });
-      remainingOps.unshift(op);
-      continue;
-    }
     try {
+      const current = await moveIdentity(op.toAbsPath);
+      if (op.moveIdentity && current !== op.moveIdentity) {
+        throw new Error('当前位置已换成其他文件或文件夹，请放回原件后重试');
+      }
       await fs.mkdir(path.dirname(op.fromAbsPath), { recursive: true });
       await renameSafely(op.toAbsPath, op.fromAbsPath);
       restoredCount += 1;
@@ -532,7 +543,9 @@ export async function undoRun(store: OrdoStore, runId: string): Promise<UndoResu
       errors.push({
         from: op.toAbsPath,
         to: op.fromAbsPath,
-        error: err instanceof Error ? err.message : String(err),
+        error: (err as NodeJS.ErrnoException).code === 'ENOENT'
+          ? '当前位置已找不到该文件（可能已被手动移动或清空废纸篓）'
+          : err instanceof Error ? err.message : String(err),
       });
       remainingOps.unshift(op);
     }

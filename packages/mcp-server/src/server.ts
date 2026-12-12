@@ -379,9 +379,13 @@ export function createOrdoServer(options: OrdoServerOptions = {}) {
 
       const result = await undoRun(store, targetRunId);
       const state = await buildUiStatePayload(store, result.planId);
-      const text = `已撤回整理记录 (${result.runId})：原路还原 ${result.restoredCount} 个文件，清理空目录 ${result.removedDirsCount} 个，异常 ${result.errors.length} 个。`;
+      const failed = result.errors.length;
+      const text = failed
+        ? `已还原 ${result.restoredCount} 项，${failed} 项未撤回 (${result.runId})。${result.errors[0].error}。`
+        : `已撤回整理记录 (${result.runId})：原路还原 ${result.restoredCount} 个文件，清理空目录 ${result.removedDirsCount} 个。`;
 
       return {
+        isError: failed > 0,
         content: [{ type: 'text', text }],
         structuredContent: {
           undo: result,

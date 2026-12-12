@@ -202,7 +202,7 @@ function printHelp() {
   ordo strict | standard                     秒切隐私模式（严格零正文 / 标准脱敏）
   ordo lock <on|off>                         开关防注入安全执行锁
   ordo apply <planId>                        人工确认执行方案
-  ordo undo [runId]                          100% 一键原路撤回
+  ordo undo [runId]                          撤回整理，有未还原项时退出码为 1，可重试
   ordo clear-cache                           清空本地扫描缓存与检索索引
   ordo [mcp] [--data-dir=<dir>]              作为标准 MCP Server 启动
 `);
@@ -394,6 +394,12 @@ async function runCli() {
       runId = latest.runId;
     }
     const res = await undoRun(store, runId);
+    if (res.errors.length) {
+      console.error(`已还原 ${res.restoredCount} 项，${res.errors.length} 项未撤回。${res.errors[0].error}`);
+      console.error(`处理后可用相同参数重试，记录 ID 为 ${res.runId}`);
+      process.exitCode = 1;
+      return;
+    }
     console.log(`✅ 已撤回 (${res.runId})：原路还原 ${res.restoredCount} 个文件，清理空目录 ${res.removedDirsCount} 个。`);
     return;
   }

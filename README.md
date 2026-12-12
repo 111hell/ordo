@@ -101,7 +101,7 @@ ordo allow ~/Documents/Inbox     # Authorize a folder (or: ordo allow --pick)
 ordo strict                      # Switch privacy mode: strict (0 content) | standard
 ordo lock on                     # Toggle anti-prompt-injection execution lock: on | off
 ordo apply <planId>              # Approve & execute from terminal
-ordo undo [runId]                # 100% rollback (restores moved & trashed files)
+ordo undo [runId]                # Undo a run. Exit 1 if incomplete. Retry with the same runId.
 ```
 
 <br/>
